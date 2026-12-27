@@ -8,6 +8,7 @@
 //! consume its database directly when the playbook configures a scan.
 
 mod coverage;
+mod sitemap;
 
 use std::{
     net::SocketAddr,
@@ -18,8 +19,10 @@ use std::{
 use anyhow::{bail, Context};
 use bokfell_aggregate::{Aggregator, GitSource};
 use bokfell_coverage::{CoverageData, CoverageDatabase, CoverageScope, PageCoverage, StateCounts};
-use bokfell_model::{relative_url, ContentCatalog, Coords, Family, NavTree, Playbook, ResourceRef};
-use bokfell_render::{DiffBase, PageBlockChange, PageDiff, Pipeline, RenderedPage};
+use bokfell_model::{
+    relative_url, ContentCatalog, Coords, Family, NavTree, Playbook, ResourceRef, SiteUrl,
+};
+use bokfell_render::{DiffBase, PageBlockChange, PageDiff, Pipeline, RenderedPage, NOT_FOUND_URL};
 use bokfell_theme::{
     coverage_level, escape_html, CoverageView, DiffView, PageContext, Theme, VersionLink,
 };
@@ -234,6 +237,9 @@ const COVERAGE_DASHBOARD_URL: &str = "coverage.html";
 /// The site-root-relative URL of the what-changed index page.
 const CHANGES_INDEX_URL: &str = "whats-changed.html";
 
+/// The site-root-relative URL of the site root's own page.
+const ROOT_INDEX_URL: &str = "index.html";
+
 /// The playbook's content, aggregated and cataloged.
 struct LoadedSite {
     playbook: Playbook,
@@ -393,16 +399,24 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
                 bail!("--diff-base {reference}: no content source could be aggregated at that ref");
             }
             DiffBase::Catalog {
-                pipeline: Box::new(Pipeline::new(base, playbook.asciidoc.attribute_seeds())),
+                pipeline: Box::new(Pipeline::new(base, playbook.attribute_seeds())),
                 label: reference.to_string(),
             }
         }
         None => DiffBase::PreviousVersion,
     };
 
-    let mut pipeline = Pipeline::new(site.catalog, playbook.asciidoc.attribute_seeds())
+    // The path the site is served under: `serve` always serves it from the
+    // root of its own host.
+    let root_path = match &playbook.site.url {
+        Some(site) if !options.edit => site.root_path(),
+        _ => "/".to_string(),
+    };
+
+    let mut pipeline = Pipeline::new(site.catalog, playbook.attribute_seeds())
         .with_coverage(site.coverage_scopes)
-        .with_diff(diff_base);
+        .with_diff(diff_base)
+        .with_root_path(root_path.clone());
 
     // Spec coverage (RFC 0001): scan the configured repositories and hand
     // the resolved database straight to the pipeline.
@@ -438,6 +452,30 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
     let start_url = start_page_url(playbook, pipeline.catalog(), &rendered.pages)?;
     let link_template = playbook.coverage.link_template.as_deref();
 
+    let site_url = playbook.site.url.as_ref();
+    let absolute_url = |url: &str| site_url.and_then(|site| site.absolute(url));
+
+    // Composes a page that has no source of its own.
+    let site_title = playbook.site.title.as_str();
+    let generated_page = |url: &str, title: &str, contents: &str, root_path: Option<&str>| {
+        theme.compose_page(&PageContext {
+            site_title,
+            url,
+            title_html: Some(title),
+            title_text: Some(title),
+            contents,
+            nav: &empty_nav,
+            home_url: ROOT_INDEX_URL,
+            site_url: site_url.map(SiteUrl::as_str),
+            canonical_url: None,
+            root_path,
+            versions: &[],
+            coverage: None,
+            diff: None,
+            overlay_json: None,
+        })
+    };
+
     let mut files: SiteFiles = Vec::new();
 
     for warning in &rendered.nav_warnings {
@@ -469,14 +507,25 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             })
             .collect();
 
+        // An authored 404 page is served at any URL, and has none to index.
+        let not_found = page.url == NOT_FOUND_URL;
+        let canonical_url = pipeline
+            .catalog()
+            .canonical_url(&page.coords)
+            .filter(|_| !not_found)
+            .and_then(absolute_url);
+
         let html = theme.compose_page(&PageContext {
-            site_title: &playbook.site.title,
+            site_title,
             url: &page.url,
             title_html: page.title_html.as_deref(),
             title_text: page.title_text.as_deref(),
             contents: &page.contents,
             nav,
-            home_url: "index.html",
+            home_url: ROOT_INDEX_URL,
+            site_url: site_url.map(SiteUrl::as_str),
+            canonical_url: canonical_url.as_deref(),
+            root_path: not_found.then_some(root_path.as_str()),
             versions: &versions,
             coverage: page.coverage.as_ref().map(coverage_view),
             diff: diff_view(page),
@@ -499,19 +548,7 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             ));
         } else {
             let contents = changes_index(&changed);
-            let html = theme.compose_page(&PageContext {
-                site_title: &playbook.site.title,
-                url: CHANGES_INDEX_URL,
-                title_html: Some("What Changed"),
-                title_text: Some("What Changed"),
-                contents: &contents,
-                nav: &empty_nav,
-                home_url: "index.html",
-                versions: &[],
-                coverage: None,
-                diff: None,
-                overlay_json: None,
-            })?;
+            let html = generated_page(CHANGES_INDEX_URL, "What Changed", &contents, None)?;
             files.push((CHANGES_INDEX_URL.to_string(), html.into_bytes()));
         }
     }
@@ -536,20 +573,24 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
         ));
     } else if !covered.is_empty() {
         let contents = coverage_dashboard(&covered, pipeline.catalog());
-        let html = theme.compose_page(&PageContext {
-            site_title: &playbook.site.title,
-            url: COVERAGE_DASHBOARD_URL,
-            title_html: Some("Spec Coverage"),
-            title_text: Some("Spec Coverage"),
-            contents: &contents,
-            nav: &empty_nav,
-            home_url: "index.html",
-            versions: &[],
-            coverage: None,
-            diff: None,
-            overlay_json: None,
-        })?;
+        let html = generated_page(COVERAGE_DASHBOARD_URL, "Spec Coverage", &contents, None)?;
         files.push((COVERAGE_DASHBOARD_URL.to_string(), html.into_bytes()));
+    }
+
+    // The page for missing URLs, unless the site brings its own.
+    let publishes = |url: &str| rendered.pages.iter().any(|p| p.url == url);
+    if !publishes(NOT_FOUND_URL) {
+        let contents = not_found_contents(&format!("{root_path}{start_url}"));
+        let html = generated_page(NOT_FOUND_URL, "Page Not Found", &contents, Some(&root_path))?;
+        files.push((NOT_FOUND_URL.to_string(), html.into_bytes()));
+    }
+
+    if let Some(site_url) = site_url {
+        files.extend(sitemap::files(
+            site_url,
+            pipeline.catalog(),
+            &rendered.pages,
+        ));
     }
 
     // Published static resources (images, attachments).
@@ -581,12 +622,15 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
         bokfell_search::index_json(&entries).into_bytes(),
     ));
 
-    // Theme assets and the root redirect.
+    // Theme assets, and the redirect from the site root unless a page of
+    // the ROOT component publishes there.
     files.extend(theme.assets());
-    files.push((
-        "index.html".to_string(),
-        Theme::redirect_page(&start_url).into_bytes(),
-    ));
+    if !publishes(ROOT_INDEX_URL) {
+        files.push((
+            ROOT_INDEX_URL.to_string(),
+            Theme::redirect_page(&start_url, absolute_url(&start_url).as_deref()).into_bytes(),
+        ));
+    }
 
     // The edit API's allowlist: every source file a rendered block
     // traces back to, plus every locally sourced test file a claim
@@ -769,7 +813,7 @@ fn run_scan(
             playbook_path.display()
         );
     }
-    let pipeline = Pipeline::new(site.catalog, site.playbook.asciidoc.attribute_seeds());
+    let pipeline = Pipeline::new(site.catalog, site.playbook.attribute_seeds());
     let db = coverage::scan(&site.playbook, &site.aggregator, &pipeline, &site.roots)?;
 
     let path = out
@@ -895,6 +939,16 @@ fn start_page_url(
         .first()
         .map(|p| p.url.clone())
         .context("site has no pages")
+}
+
+/// Builds the body of the page for missing URLs.
+fn not_found_contents(start_href: &str) -> String {
+    format!(
+        "<div class=\"paragraph\">\n<p>There is no page at this address. It may have \
+         been moved or removed. Try the search above, or go to the \
+         <a href=\"{}\">start page</a>.</p>\n</div>\n",
+        escape_html(start_href)
+    )
 }
 
 /// Builds one page's coverage presentation (the rollup numbers for the
@@ -1478,6 +1532,182 @@ mod tests {
 
         let index: serde_json::Value = serde_json::from_str(&file("_/search-index.json")).unwrap();
         assert_eq!(index[0]["title"], "Roadmap & <Status> now—it’s");
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// Composes a site and returns its text files by URL.
+    fn compose(
+        playbook: &Path,
+        options: &ComposeOptions,
+    ) -> std::collections::BTreeMap<String, String> {
+        let ComposedSite { files, .. } = compose_site(playbook, options).unwrap();
+        files
+            .into_iter()
+            .map(|(url, bytes)| (url, String::from_utf8_lossy(&bytes).into_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn site_url_drives_canonical_links_sitemaps_and_the_404_page() {
+        let base = std::env::temp_dir().join(format!("bokfell-site-url-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        for (dir, descriptor, pages) in [
+            ("a", "name: one\nversion: '1.0'\n", &["x", "old"][..]),
+            ("b", "name: one\nversion: '2.0'\n", &["x", "sp ace"]),
+            (
+                "c",
+                "name: one\nversion: '3.0'\nprerelease: true\n",
+                &["x", "old", "new"],
+            ),
+            ("d", "name: two\nversion: ~\n", &["index"]),
+        ] {
+            write(&base.join(dir).join("antora.yml"), descriptor);
+            for page in pages {
+                write(
+                    &base
+                        .join(dir)
+                        .join(format!("modules/ROOT/pages/{page}.adoc")),
+                    "= Page\n\nAt {site-url}.\n",
+                );
+            }
+        }
+        let playbook = base.join("bokfell.yml");
+        let write_playbook = |url: &str, sources: &str| {
+            write(
+                &playbook,
+                &format!(
+                    "site:\n  title: T\n  start_page: one::x.adoc\n{url}\
+                     content:\n  sources: {sources}\n"
+                ),
+            );
+        };
+        let all = "[{path: a}, {path: b}, {path: c}, {path: d}]";
+        let canonical = |html: &str| {
+            let rest = html.split_once("<link rel=\"canonical\" href=\"")?.1;
+            Some(rest.split_once('"').unwrap().0.to_string())
+        };
+        let options = ComposeOptions::default();
+
+        write_playbook("  url: https://ex.org/docs/\n", all);
+        let site = compose(&playbook, &options);
+        for (page, expected) in [
+            ("one/1.0/x.html", Some("one/2.0/x.html")),
+            ("one/3.0/x.html", Some("one/2.0/x.html")),
+            ("one/2.0/sp ace.html", Some("one/2.0/sp%20ace.html")),
+            ("one/1.0/old.html", Some("one/1.0/old.html")),
+            ("one/3.0/old.html", Some("one/1.0/old.html")),
+            ("one/3.0/new.html", None),
+            ("two/index.html", Some("two/index.html")),
+            ("index.html", Some("one/2.0/x.html")),
+            ("404.html", None),
+        ] {
+            assert_eq!(
+                canonical(&site[page]),
+                expected.map(|url| format!("https://ex.org/docs/{url}")),
+                "{page}"
+            );
+        }
+        assert!(site["two/index.html"].contains("At <a href=\"https://ex.org/docs/\""));
+
+        let locations = |file: &str| -> Vec<String> {
+            site[file]
+                .split("<loc>https://ex.org/docs/")
+                .skip(1)
+                .map(|rest| rest.split_once("</loc>").unwrap().0.to_string())
+                .collect()
+        };
+        assert_eq!(
+            locations("sitemap.xml"),
+            ["sitemap-one.xml", "sitemap-two.xml"]
+        );
+        assert_eq!(
+            locations("sitemap-one.xml"),
+            [
+                "one/3.0/new.html",
+                "one/3.0/old.html",
+                "one/3.0/x.html",
+                "one/2.0/sp%20ace.html",
+                "one/2.0/x.html",
+                "one/1.0/old.html",
+                "one/1.0/x.html",
+            ]
+        );
+        assert_eq!(locations("sitemap-two.xml"), ["two/index.html"]);
+
+        // The 404 page is served at any depth, so nothing in it is relative.
+        let not_found = &site["404.html"];
+        assert!(not_found.contains("<a href=\"/docs/one/2.0/x.html\">start page</a>"));
+        for attribute in ["href=\"", "src=\""] {
+            for link in not_found.split(attribute).skip(1) {
+                assert!(
+                    link.starts_with("/docs/") || link.starts_with("https://"),
+                    "{link}"
+                );
+            }
+        }
+
+        // `serve` has the site at the root of its own host.
+        let served = compose(
+            &playbook,
+            &ComposeOptions {
+                edit: true,
+                ..Default::default()
+            },
+        );
+        assert!(served["404.html"].contains("href=\"/_/bokfell.css\""));
+
+        // One component: one sitemap file.
+        write_playbook("  url: https://ex.org\n", "[{path: b}]");
+        let site = compose(&playbook, &options);
+        assert!(site["sitemap.xml"].contains("<loc>https://ex.org/one/2.0/x.html</loc>"));
+        assert_eq!(site.keys().filter(|url| url.ends_with(".xml")).count(), 1);
+
+        // A path alone locates the 404 page's links, but nothing absolute.
+        for (url, css) in [("  url: /docs\n", "/docs/_/"), ("", "/_/")] {
+            write_playbook(url, all);
+            let site = compose(&playbook, &options);
+            assert!(site["404.html"].contains(&format!("href=\"{css}bokfell.css\"")));
+            assert!(site.values().all(|text| canonical(text).is_none()));
+            assert!(!site.keys().any(|url| url.ends_with(".xml")));
+        }
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// Pages of the ROOT component can publish where generated ones go.
+    #[test]
+    fn authored_root_pages_win_over_generated_ones() {
+        let base = std::env::temp_dir().join(format!("bokfell-root-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        write(&base.join("docs/antora.yml"), "name: ROOT\nversion: ~\n");
+        for page in ["index", "404"] {
+            write(
+                &base.join(format!("docs/modules/ROOT/pages/{page}.adoc")),
+                &format!("= My {page}\n\nxref:index.adoc[]\n\nimage::a.png[]\n"),
+            );
+        }
+        write(&base.join("docs/modules/ROOT/images/a.png"), "png");
+        let playbook = base.join("bokfell.yml");
+        write(
+            &playbook,
+            "site: {title: T, url: 'https://ex.org/sub'}\ncontent: {sources: [{path: docs}]}\n",
+        );
+
+        let ComposedSite { files, .. } =
+            compose_site(&playbook, &ComposeOptions::default()).unwrap();
+        for (url, title) in [("index.html", "My index"), ("404.html", "My 404")] {
+            let found: Vec<_> = files.iter().filter(|(u, _)| u == url).collect();
+            assert_eq!(found.len(), 1, "{url}");
+            assert!(String::from_utf8_lossy(&found[0].1).contains(title));
+        }
+        let site = compose(&playbook, &ComposeOptions::default());
+        assert!(site["404.html"].contains("href=\"/sub/_/bokfell.css\""));
+        assert!(!site["404.html"].contains("canonical"));
+        assert!(site["404.html"].contains("<a href=\"/sub/index.html\">My index</a>"));
+        assert!(site["404.html"].contains("src=\"/sub/_images/a.png\""));
+        assert!(site["index.html"].contains("src=\"_images/a.png\""));
+        assert!(!site["sitemap.xml"].contains("404"));
 
         std::fs::remove_dir_all(&base).ok();
     }

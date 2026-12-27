@@ -38,6 +38,7 @@ at all.
 # antora-playbook.yml                # bokfell.yml
 site:                                site:
   title: My Docs                       title: My Docs
+  url: https://example.com             url: https://example.com
   start_page: comp::index.adoc         start_page: comp::index.adoc
 content:                             content:
   sources:                             sources:
@@ -54,6 +55,18 @@ output:                              output:
 runtime:                             runtime:
   cache_dir: .cache/bokfell            cache_dir: cache
 ```
+
+`site.url` works as in Antora: with an absolute URL, pages get canonical
+links (to the newest version of the page that is not a prerelease) and the
+site gets a sitemap; a path such as `/docs` only tells the 404 page where
+the site is served. The `site-title` and `site-url` attributes are set too.
+Two details differ from Antora on purpose:
+
+- `404.html` is written without a `site.url` as well, for a site served
+  from the root of its host. A `404.adoc` page in the `ROOT` module of a
+  versionless `ROOT` component replaces it.
+- Sitemap entries have no `lastmod`. Antora states the time of the build,
+  not of the page's last change.
 
 Local directories use `- path: ../repo/docs` instead of `url`. Branch and
 tag patterns support `*` globs, `!` negation, and `HEAD`.
@@ -97,8 +110,9 @@ it exits non-zero. Two things differ:
 - **UI bundles**: theming is a directory of file overrides
   (see [THEMING.md](THEMING.md)), not a zipped UI project.
 - `edit_url`, per-component `start_page`, multiple `start_paths` on one
-  source, git credential configuration, redirects, and sitemap
-  generation (redirects and sitemap are on the roadmap — `PLAN.md` §10).
+  source, git credential configuration, and redirects (on the roadmap —
+  `PLAN.md` §10).
+- `site.robots`: add a `robots.txt` to the published site yourself.
 - Resource IDs in **image targets** (`image::module:name.png[]`): only
   paths within the page's own module resolve. The build warns about
   the others, and about images it cannot find.

@@ -51,6 +51,10 @@ pub enum RenderError {
     UnknownComponent(String),
 }
 
+/// The site-root-relative URL of the page for missing URLs: static hosts
+/// look for it under this name, and serve it at whatever URL was requested.
+pub const NOT_FOUND_URL: &str = "404.html";
+
 /// One rendered page.
 #[derive(Debug)]
 pub struct RenderedPage {
@@ -161,6 +165,7 @@ pub struct Pipeline {
     coverage: Vec<CoverageScope>,
     database: Option<Arc<CoverageDatabase>>,
     diff_base: Option<DiffBase>,
+    root_path: String,
 }
 
 struct ParsedPage {
@@ -207,7 +212,21 @@ impl Pipeline {
             coverage: Vec::new(),
             database: None,
             diff_base: None,
+            root_path: "/".to_string(),
         }
+    }
+
+    /// Sets the path the site is served under, with a trailing slash
+    /// (default `/`). The page at [`NOT_FOUND_URL`] links from it.
+    pub fn with_root_path(mut self, root_path: String) -> Self {
+        self.root_path = root_path;
+        self
+    }
+
+    /// The path to link from on the page at `url`, when that page is served
+    /// at other URLs too, so that relative links would break.
+    fn link_root(&self, url: &str) -> Option<&str> {
+        (url == NOT_FOUND_URL).then_some(self.root_path.as_str())
     }
 
     /// Configures page diffing (PLAN.md §9.1). Pages with a base get a
@@ -305,7 +324,8 @@ impl Pipeline {
             let own = index
                 .get(&page.coords)
                 .expect("every parsed page was indexed");
-            let page_resolver = PageResolver::new(&self.catalog, &index, page.coords.clone(), own);
+            let page_resolver = PageResolver::new(&self.catalog, &index, page.coords.clone(), own)
+                .with_link_root(self.link_root(&page.url));
             let reference_warnings = page
                 .document
                 .resolve_references(&page_resolver, &HtmlInlineRenderer::new());
@@ -497,6 +517,7 @@ impl Pipeline {
             options = options.attribute("page-relative-src-path", &file.coords.path);
             for (name, segment) in [("imagesdir", "_images"), ("attachmentsdir", "_attachments")] {
                 if let Some(dir) = resource_dir_for(url, &file.coords, segment) {
+                    let dir = format!("{}{dir}", self.link_root(url).unwrap_or_default());
                     options = options.attribute(name, dir);
                 }
             }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::descriptor::AsciiDocConfig;
+use crate::{descriptor::AsciiDocConfig, site_url::SiteUrl};
 
 /// Errors from reading a playbook.
 #[derive(Debug, thiserror::Error)]
@@ -70,6 +70,11 @@ pub struct Playbook {
 pub struct SiteConfig {
     /// The site title, shown in page chrome.
     pub title: String,
+
+    /// Where the site is published. Canonical links and the sitemap need
+    /// an absolute URL; the 404 page needs the path.
+    #[serde(default)]
+    pub url: Option<SiteUrl>,
 
     /// The site's start page, as a fully qualified page resource ID
     /// (e.g. `html5::index.adoc`). The site root redirects to it.
@@ -300,6 +305,17 @@ impl Playbook {
         Ok(playbook)
     }
 
+    /// The attributes every page starts with: `site-title` and `site-url`,
+    /// then the playbook's own (later wins).
+    pub fn attribute_seeds(&self) -> Vec<(String, Option<String>)> {
+        let mut seeds = vec![("site-title".to_string(), Some(self.site.title.clone()))];
+        if let Some(url) = &self.site.url {
+            seeds.push(("site-url".to_string(), Some(url.as_str().to_string())));
+        }
+        seeds.extend(self.asciidoc.attribute_seeds());
+        seeds
+    }
+
     /// The resolved output directory (default `build/site`), relative paths
     /// anchored at the playbook's directory.
     pub fn output_dir(&self) -> PathBuf {
@@ -384,6 +400,28 @@ mod tests {
         assert_eq!(p.output.dir, None);
         assert!(!p.content.sources[0].is_git());
         p.content.sources[0].validate().unwrap();
+    }
+
+    #[test]
+    fn site_url_is_validated_and_seeded() {
+        let playbook = |url: &str| {
+            serde_norway::from_str::<Playbook>(&format!(
+                "site: {{title: Docs, url: {url}}}\ncontent: {{sources: []}}\n\
+                 asciidoc: {{attributes: {{site-title: Mine}}}}\n"
+            ))
+        };
+        let seed = |name: &str, value: &str| (name.to_string(), Some(value.to_string()));
+        assert_eq!(
+            playbook("https://ex.org").unwrap().attribute_seeds(),
+            [
+                seed("site-title", "Docs"),
+                seed("site-url", "https://ex.org"),
+                seed("site-title", "Mine"),
+            ]
+        );
+        assert_eq!(playbook("~").unwrap().site.url, None);
+        let error = playbook("ex.org").unwrap_err().to_string();
+        assert!(error.contains("site.url must be"), "{error}");
     }
 
     #[test]

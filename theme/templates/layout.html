@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="Bokfell {{ bokfell_version }}">
 <title>{% if page.title_text %}{{ page.title_text }} :: {% endif %}{{ site.title }}</title>
-<link rel="stylesheet" href="{{ css_href | safe }}">
+{% if canonical_href %}<link rel="canonical" href="{{ canonical_href | safe }}">
+{% endif %}<link rel="stylesheet" href="{{ css_href | safe }}">
 </head>
 <body>
 <header class="site-header">

@@ -103,6 +103,7 @@ pub struct PageResolver<'a> {
     site: &'a SiteIndex,
     from: Coords,
     own: &'a PageInfo,
+    link_root: Option<&'a str>,
     unresolved: RefCell<Vec<String>>,
 }
 
@@ -119,8 +120,16 @@ impl<'a> PageResolver<'a> {
             site,
             from,
             own,
+            link_root: None,
             unresolved: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Links to other pages from this path, when given, rather than relative
+    /// to the page.
+    pub(crate) fn with_link_root(mut self, link_root: Option<&'a str>) -> Self {
+        self.link_root = link_root;
+        self
     }
 
     /// The path-bearing targets the catalog could not resolve, each once, in
@@ -154,7 +163,10 @@ impl<'a> PageResolver<'a> {
         let target_url = file.url.as_deref()?;
         let target_info = self.site.get(&file.coords);
 
-        let mut href = relative_url(&self.own.url, target_url);
+        let mut href = match self.link_root {
+            Some(root) => format!("{root}{target_url}"),
+            None => relative_url(&self.own.url, target_url),
+        };
         if let Some(f) = fragment {
             href.push('#');
             href.push_str(f);

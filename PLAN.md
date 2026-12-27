@@ -490,8 +490,8 @@ Ordered to dogfood early and keep every milestone shippable:
   `antora-playbook-local.yml`/npm toolchain for local preview.**
   *Core done (2026-09-06): `bokfell build` renders that component's 37
   pages with resolved cross-module xrefs, catalog includes, per-page
-  navigation, and the default theme; remaining inside M1's umbrella: a 404
-  page and richer nav labels (formatted text).*
+  navigation, and the default theme. The 404 page followed on 2026-12-27;
+  remaining inside M1's umbrella: richer nav labels (formatted text).*
 - **M2 — Serve + live reload.** Watcher, change classification, incremental
   recompose vs re-render, WebSocket reload. Exit: sub-second edit→reload on
   the dogfood site.
@@ -509,9 +509,10 @@ Ordered to dogfood early and keep every milestone shippable:
   ref patterns with glob/negation/`HEAD`, commit-keyed tree exports),
   refname-derived versions, the Antora version sort/latest rules, and the
   page-version selector — demonstrated by building two versions of the
-  asciidoc-html5 docs component straight from its repository. Still inside
-  M3's umbrella: worktree overlays for serve, redirects, sitemap, edit
-  links, and remote-auth polish.*
+  asciidoc-html5 docs component straight from its repository. `site.url`,
+  canonical links, and the sitemap followed on 2026-12-27. Still inside
+  M3's umbrella: worktree overlays for serve, redirects, edit links, and
+  remote-auth polish.*
 - **M4 — Coverage overlays.** Coverage format + reader, `bokfell coverage`
   scanner (ported/generalized `sdd`), per-page overlay + rollups + dashboard.
   Exit: the dogfood site displays live verification status for these repos'

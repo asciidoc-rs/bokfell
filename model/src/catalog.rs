@@ -459,6 +459,16 @@ impl ContentCatalog {
             .collect()
     }
 
+    /// The site-root-relative URL search engines should index for the page
+    /// at `coords`: that of the newest version of the page that is not a
+    /// prerelease (Antora's rule). `None` when there is no such version.
+    pub fn canonical_url(&self, coords: &Coords) -> Option<&str> {
+        self.versions_of_resource(coords)
+            .into_iter()
+            .filter(|(component, _)| !component.is_prerelease())
+            .find_map(|(_, file)| file?.url.as_deref())
+    }
+
     /// All cataloged files.
     pub fn files(&self) -> &[VirtualFile] {
         &self.files
