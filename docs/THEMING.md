@@ -78,8 +78,8 @@ whose classes name the kind of token (`comment`, `keyword`, `string`,
 `pre.highlight` from the `--bf-tok-*` variables, so redefining those
 restyles the code.
 
-A block with no language, or one Bokfell has no grammar for (TOML and
-TypeScript, for example), stays plain text.
+A block with no language, or one Bokfell has no grammar for (AsciiDoc,
+TOML and TypeScript, for example), stays plain text.
 
 To use highlight.js or Prettify from your own layout instead, set the
 `source-highlighter` attribute to `highlight.js` or `prettify` in the
