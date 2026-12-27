@@ -469,6 +469,7 @@ fn content_type_for(path: &str) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
         "json" => "application/json",
+        "xml" => "application/xml",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -506,6 +507,8 @@ mod tests {
         let (bytes, ct) = state.lookup("/_/style.css").unwrap();
         assert_eq!(ct, "text/css; charset=utf-8");
         assert_eq!(bytes, b"body{}");
+
+        assert_eq!(content_type_for("sitemap.xml"), "application/xml");
 
         assert!(state.lookup("missing.html").is_none());
     }

@@ -5,8 +5,15 @@
 use std::collections::BTreeMap;
 
 use bokfell_model::{ContentCatalog, SiteUrl};
-use bokfell_render::RenderedPage;
+use bokfell_render::{RenderedPage, NOT_FOUND_URL};
 use bokfell_theme::escape_html;
+
+/// The site-root-relative URL of the sitemap.
+const SITEMAP_URL: &str = "sitemap.xml";
+
+/// The most URLs the protocol allows in one file; a component with more
+/// gets several.
+const MAX_URLS: usize = 50_000;
 
 /// Builds the site's sitemap files as `(site-root-relative URL, bytes)`:
 /// none when `site_url` is not absolute.
@@ -30,7 +37,7 @@ pub fn files(
                 .filter(|p| {
                     p.coords.component == *name
                         && p.coords.version == version.desc.version
-                        && p.url != crate::NOT_FOUND_URL
+                        && p.url != NOT_FOUND_URL
                 })
                 .map(|p| p.url.as_str())
                 .collect();
@@ -38,26 +45,37 @@ pub fn files(
             urls.extend(of_version.iter().filter_map(|url| site_url.absolute(url)));
         }
     }
-    components.retain(|_, urls| !urls.is_empty());
+    lay_out(site_url, &components, MAX_URLS)
+}
 
-    if components.len() < 2 {
-        return components
-            .values()
-            .map(|urls| ("sitemap.xml".to_string(), document("urlset", "url", urls)))
-            .collect();
-    }
-
+/// Spreads each component's page URLs over files of at most `max_urls`.
+fn lay_out(
+    site_url: &SiteUrl,
+    components: &BTreeMap<&str, Vec<String>>,
+    max_urls: usize,
+) -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
-    let mut parts = Vec::new();
-    for (name, urls) in &components {
-        let file = format!("sitemap-{name}.xml");
-        parts.extend(site_url.absolute(&file));
-        files.push((file, document("urlset", "url", urls)));
+    for (name, urls) in components {
+        for (i, urls) in urls.chunks(max_urls).enumerate() {
+            let file = match i {
+                0 => format!("sitemap-{name}.xml"),
+                _ => format!("sitemap-{name}.{}.xml", i + 1),
+            };
+            files.push((file, document("urlset", "url", urls)));
+        }
     }
-    files.push((
-        "sitemap.xml".to_string(),
-        document("sitemapindex", "sitemap", &parts),
-    ));
+    match files.as_mut_slice() {
+        [] => {}
+        [(file, _)] => *file = SITEMAP_URL.to_string(),
+        parts => {
+            let locations: Vec<String> = parts
+                .iter()
+                .filter_map(|(file, _)| site_url.absolute(file))
+                .collect();
+            let index = document("sitemapindex", "sitemap", &locations);
+            files.push((SITEMAP_URL.to_string(), index));
+        }
+    }
     files
 }
 
@@ -74,4 +92,33 @@ fn document(root: &str, entry: &str, locations: &[String]) -> Vec<u8> {
     }
     out.push_str(&format!("</{root}>\n"));
     out.into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_a_large_component() {
+        let site_url = SiteUrl::parse("https://ex.org").unwrap();
+        let urls = |n: usize| (0..n).map(|i| format!("https://ex.org/{i}")).collect();
+        let names = |components: &[(&'static str, usize)]| -> Vec<String> {
+            let components = components.iter().map(|&(name, n)| (name, urls(n)));
+            lay_out(&site_url, &components.collect(), 2)
+                .into_iter()
+                .map(|(file, _)| file)
+                .collect()
+        };
+        assert_eq!(names(&[("a", 0)]), [""; 0]);
+        assert_eq!(names(&[("a", 2), ("b", 0)]), ["sitemap.xml"]);
+        assert_eq!(
+            names(&[("a", 3), ("b", 1)]),
+            [
+                "sitemap-a.xml",
+                "sitemap-a.2.xml",
+                "sitemap-b.xml",
+                "sitemap.xml"
+            ]
+        );
+    }
 }

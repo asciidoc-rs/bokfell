@@ -49,9 +49,11 @@ impl SiteUrl {
         &self.stated
     }
 
-    /// The path of the site root, with a trailing slash (`/` or `/docs/`).
+    /// The path of the site root, with a trailing slash (`/` or `/docs/`),
+    /// percent-encoded where the playbook doesn't have it so already.
     pub fn root_path(&self) -> String {
-        format!("{}/", self.stated[self.origin_len..].trim_end_matches('/'))
+        let path = self.stated[self.origin_len..].trim_end_matches('/');
+        format!("{}/", encode(path, b"%"))
     }
 
     /// The absolute URL of a site-root-relative one, percent-encoded.
@@ -61,8 +63,9 @@ impl SiteUrl {
             return None;
         }
         Some(format!(
-            "{}/{}",
-            self.stated.trim_end_matches('/'),
+            "{}{}{}",
+            &self.stated[..self.origin_len],
+            self.root_path(),
             encode_path(url)
         ))
     }
@@ -77,9 +80,16 @@ impl<'de> Deserialize<'de> for SiteUrl {
 /// Percent-encodes a file path for use in a URL, keeping `/` and the other
 /// characters that stand for themselves in a URL path (RFC 3986).
 fn encode_path(path: &str) -> String {
+    encode(path, b"")
+}
+
+fn encode(path: &str, also_keep: &[u8]) -> String {
     let mut out = String::with_capacity(path.len());
     for byte in path.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@".contains(&byte) {
+        if byte.is_ascii_alphanumeric()
+            || b"/-._~!$&'()*+,;=:@".contains(&byte)
+            || also_keep.contains(&byte)
+        {
             out.push(char::from(byte));
         } else {
             out.push_str(&format!("%{byte:02X}"));
@@ -101,6 +111,11 @@ mod tests {
                 "http://ex.org:81/x/y/",
                 "/x/y/",
                 Some("http://ex.org:81/x/y/a/b.html"),
+            ),
+            (
+                "https://ex.org/d\u{e9}/%C3%A9",
+                "/d%C3%A9/%C3%A9/",
+                Some("https://ex.org/d%C3%A9/%C3%A9/a/b.html"),
             ),
             ("/docs", "/docs/", None),
             ("/", "/", None),

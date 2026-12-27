@@ -22,7 +22,7 @@ use bokfell_coverage::{CoverageData, CoverageDatabase, CoverageScope, PageCovera
 use bokfell_model::{
     relative_url, ContentCatalog, Coords, Family, NavTree, Playbook, ResourceRef, SiteUrl,
 };
-use bokfell_render::{DiffBase, PageBlockChange, PageDiff, Pipeline, RenderedPage};
+use bokfell_render::{DiffBase, PageBlockChange, PageDiff, Pipeline, RenderedPage, NOT_FOUND_URL};
 use bokfell_theme::{
     coverage_level, escape_html, CoverageView, DiffView, PageContext, Theme, VersionLink,
 };
@@ -221,10 +221,6 @@ const COVERAGE_DASHBOARD_URL: &str = "coverage.html";
 /// The site-root-relative URL of the what-changed index page.
 const CHANGES_INDEX_URL: &str = "whats-changed.html";
 
-/// The site-root-relative URL of the page for missing URLs, which static
-/// hosts look for under this name.
-const NOT_FOUND_URL: &str = "404.html";
-
 /// The site-root-relative URL of the site root's own page.
 const ROOT_INDEX_URL: &str = "index.html";
 
@@ -373,9 +369,17 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
         None => DiffBase::PreviousVersion,
     };
 
+    // The path the site is served under: `serve` always serves it from the
+    // root of its own host.
+    let root_path = match &playbook.site.url {
+        Some(site) if !options.edit => site.root_path(),
+        _ => "/".to_string(),
+    };
+
     let mut pipeline = Pipeline::new(site.catalog, playbook.attribute_seeds())
         .with_coverage(site.coverage_scopes)
-        .with_diff(diff_base);
+        .with_diff(diff_base)
+        .with_root_path(root_path.clone());
 
     // Spec coverage (RFC 0001): scan the configured repositories and hand
     // the resolved database straight to the pipeline.
@@ -413,13 +417,6 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
 
     let site_url = playbook.site.url.as_ref();
     let absolute_url = |url: &str| site_url.and_then(|site| site.absolute(url));
-
-    // The path the site is served under: `serve` always serves it from the
-    // root of its own host.
-    let root_path = match site_url {
-        Some(site) if !options.edit => site.root_path(),
-        _ => "/".to_string(),
-    };
 
     // Composes a page that has no source of its own.
     let site_title = playbook.site.title.as_str();
@@ -1632,9 +1629,10 @@ mod tests {
         for page in ["index", "404"] {
             write(
                 &base.join(format!("docs/modules/ROOT/pages/{page}.adoc")),
-                &format!("= My {page}\n"),
+                &format!("= My {page}\n\nxref:index.adoc[]\n\nimage::a.png[]\n"),
             );
         }
+        write(&base.join("docs/modules/ROOT/images/a.png"), "png");
         let playbook = base.join("bokfell.yml");
         write(
             &playbook,
@@ -1650,6 +1648,9 @@ mod tests {
         let site = compose(&playbook, &ComposeOptions::default());
         assert!(site["404.html"].contains("href=\"/sub/_/bokfell.css\""));
         assert!(!site["404.html"].contains("canonical"));
+        assert!(site["404.html"].contains("<a href=\"/sub/index.html\">My index</a>"));
+        assert!(site["404.html"].contains("src=\"/sub/_images/a.png\""));
+        assert!(site["index.html"].contains("src=\"_images/a.png\""));
         assert!(!site["sitemap.xml"].contains("404"));
 
         std::fs::remove_dir_all(&base).ok();
