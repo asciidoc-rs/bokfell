@@ -1,0 +1,132 @@
+# Configuration for release-plz — https://release-plz.dev/docs/config
+#
+# Lock-step workspace releases
+# ----------------------------
+# All crates in this workspace are released together with one version, one
+# `v<version>` tag, one GitHub release, and one changelog:
+#
+#   * every crate inherits `version` from `[workspace.package]`;
+#   * the shared `version_group` makes a releasable commit in any crate release
+#     all of them, so none is left behind at a version its dependents require;
+#   * only the `bokfell` CLI, which depends on the other crates and is therefore
+#     published last, creates the tag and the GitHub release. The tag starts the
+#     Release workflow, which attaches the binaries.
+#
+# A new crate needs a `[[package]]` entry here, a place in `changelog_include`,
+# and a first publish by hand (see RELEASING.md).
+
+[changelog]
+# release-plz's default header without its trailing `## [Unreleased]` line,
+# which would otherwise be left as an empty section in every release.
+header = """
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)."""
+
+# The single leading newline keeps exactly one blank line between versions, and
+# the `version` guard renders nothing for commits that aren't being released. Of
+# the "chore" group, only breaking changes are listed.
+body = """
+{%- if version %}
+## [{{ version | trim_start_matches(pat="v") }}]{%- if release_link -%}({{ release_link }}){% endif %}
+_{{ timestamp | date(format="%d %B %Y") }}_
+{% for group, commits in commits | group_by(attribute="group") -%}
+{%- if group == "chore" -%}
+{%- set entries = commits | filter(attribute="breaking", value=true) -%}
+{%- else -%}
+{%- set entries = commits -%}
+{%- endif -%}
+{%- if entries %}
+### {{ group | upper_first }}
+
+{% for commit in entries -%}
+{%- if commit.scope and commit.scope != package -%}
+* *({{commit.scope}})* {% if commit.breaking %}[**breaking**] {% endif %}{{ commit.message | upper_first }}{%- if commit.links %} ({% for link in commit.links %}[{{link.text}}]({{link.href}}) {% endfor -%}){% endif %}
+{% else -%}
+* {% if commit.breaking %}[**breaking**] {% endif %}{{ commit.message | upper_first }}
+{% endif -%}
+{%- endfor %}
+
+{%- endif %}
+
+{%- endfor -%}
+{%- endif %}
+"""
+
+commit_parsers = [
+  { message = "^feat", group = "added" },
+  { message = "^fix", group = "fixed" },
+  { message = "^(chore|ci|test)", group = "chore" },
+  { message = "^update", group = "updated dependencies" },
+  { message = "^doc", group = "documented" },
+  { message = "^.*", group = "other" },
+]
+
+[workspace]
+# Refresh transitive dependencies in Cargo.lock at release time.
+dependencies_update = true
+pr_labels = ["release"]
+# Publish only when a release PR is merged to main, never on other pushes.
+release_always = false
+# Commits that lead to a release: features, fixes, dependency updates, and
+# breaking changes of any type. Other commits wait for the next one of these.
+release_commits = "^((feat|fix|update)(\\([^)]*\\))?|[a-z]+(\\([^)]*\\))?!):"
+# Overridden for the CLI below.
+changelog_update = false
+git_release_enable = false
+git_tag_enable = false
+
+[[package]]
+name = "bokfell"
+version_group = "bokfell"
+changelog_path = "CHANGELOG.md"
+changelog_update = true
+changelog_include = [
+  "bokfell-aggregate",
+  "bokfell-coverage",
+  "bokfell-diff",
+  "bokfell-model",
+  "bokfell-render",
+  "bokfell-search",
+  "bokfell-serve",
+  "bokfell-theme",
+]
+git_release_enable = true
+git_release_name = "v{{ version }}"
+git_tag_enable = true
+git_tag_name = "v{{ version }}"
+
+[[package]]
+name = "bokfell-aggregate"
+version_group = "bokfell"
+
+[[package]]
+name = "bokfell-coverage"
+version_group = "bokfell"
+
+[[package]]
+name = "bokfell-diff"
+version_group = "bokfell"
+
+[[package]]
+name = "bokfell-model"
+version_group = "bokfell"
+
+[[package]]
+name = "bokfell-render"
+version_group = "bokfell"
+
+[[package]]
+name = "bokfell-search"
+version_group = "bokfell"
+
+[[package]]
+name = "bokfell-serve"
+version_group = "bokfell"
+
+[[package]]
+name = "bokfell-theme"
+version_group = "bokfell"

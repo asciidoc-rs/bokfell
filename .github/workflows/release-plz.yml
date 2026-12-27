@@ -1,0 +1,77 @@
+name: Release-plz
+
+# Keeps a release PR open with the next version and changelog. Merging that PR
+# publishes every crate to crates.io, then pushes the `v<version>` tag that
+# starts the Release workflow. Pushes that don't merge a release PR publish
+# nothing (`release_always = false` in release-plz.toml). See RELEASING.md.
+#
+# Publishing uses crates.io trusted publishing. Each crate's settings on
+# crates.io name this file, so renaming it breaks publishing. Don't set
+# CARGO_REGISTRY_TOKEN here, even to an empty value: it turns trusted
+# publishing off.
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Publish crates
+    if: github.repository_owner == 'asciidoc-rs'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      # Lets crates.io verify this workflow and issue a short-lived token.
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+
+      # RELEASE_PLZ_TOKEN is a personal access token because tags and pull
+      # requests created with the default GITHUB_TOKEN don't start other
+      # workflows: no release binaries, and no CI on the release PR.
+      - name: Run release-plz release
+        uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+
+  release-pr:
+    name: Update release PR
+    if: github.repository_owner == 'asciidoc-rs'
+    runs-on: ubuntu-latest
+
+    # Only this job may drop queued runs. A dropped `release` run could skip a
+    # release.
+    concurrency:
+      group: release-plz-pr-${{ github.ref }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+
+      - name: Run release-plz release-pr
+        uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
