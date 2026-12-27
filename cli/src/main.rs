@@ -17,10 +17,11 @@ use std::{
 };
 
 use anyhow::{bail, Context};
-use bokfell_aggregate::{Aggregator, GitSource};
+use bokfell_aggregate::{worktree_origin, Aggregator, GitSource};
 use bokfell_coverage::{CoverageData, CoverageDatabase, CoverageScope, PageCoverage, StateCounts};
 use bokfell_model::{
-    relative_url, ContentCatalog, Coords, Family, NavTree, Playbook, ResourceRef, SiteUrl,
+    relative_url, ContentCatalog, ContentRoot, Coords, Family, NavTree, Playbook, ResourceRef,
+    SiteUrl,
 };
 use bokfell_render::{DiffBase, PageBlockChange, PageDiff, Pipeline, RenderedPage, NOT_FOUND_URL};
 use bokfell_theme::{
@@ -274,10 +275,19 @@ fn load_site(playbook_path: &Path, fetch: bool) -> anyhow::Result<LoadedSite> {
         // (if any) applies to exactly those pages and no others.
         let mut contributed: Vec<(String, Option<String>)> = Vec::new();
 
+        let edit_url = source
+            .edit_url
+            .clone()
+            .unwrap_or_else(|| playbook.content.edit_url.clone());
         if let Some(path) = &source.path {
             let root = playbook.resolve_path(path);
             let key = catalog
-                .scan_source(&root)
+                .scan_root(ContentRoot {
+                    path: root.clone(),
+                    origin: worktree_origin(&root).map(Arc::new),
+                    edit_url,
+                    ..Default::default()
+                })
                 .with_context(|| format!("scanning content source {}", root.display()))?;
             contributed.push(key.clone());
             roots.push(LoadedRoot {
@@ -300,7 +310,12 @@ fn load_site(playbook_path: &Path, fetch: bool) -> anyhow::Result<LoadedSite> {
             let collected = aggregator.collect(&git_source)?;
             for root in collected {
                 let key = catalog
-                    .scan_source_versioned(&root.path, root.version_override.as_deref())
+                    .scan_root(ContentRoot {
+                        path: root.path.clone(),
+                        version_override: root.version_override,
+                        origin: Some(Arc::new(root.origin)),
+                        edit_url: edit_url.clone(),
+                    })
                     .with_context(|| {
                         format!(
                             "scanning {} ref {} ({})",
@@ -466,6 +481,8 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             contents,
             nav: &empty_nav,
             home_url: ROOT_INDEX_URL,
+            description: None,
+            edit_url: None,
             site_url: site_url.map(SiteUrl::as_str),
             canonical_url: None,
             root_path,
@@ -523,6 +540,8 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             contents: &page.contents,
             nav,
             home_url: ROOT_INDEX_URL,
+            description: page.description.as_deref(),
+            edit_url: page.edit_url.as_deref(),
             site_url: site_url.map(SiteUrl::as_str),
             canonical_url: canonical_url.as_deref(),
             root_path: not_found.then_some(root_path.as_str()),
@@ -1708,6 +1727,116 @@ mod tests {
         assert!(site["404.html"].contains("src=\"/sub/_images/a.png\""));
         assert!(site["index.html"].contains("src=\"_images/a.png\""));
         assert!(!site["sitemap.xml"].contains("404"));
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn pages_link_to_their_source_and_carry_its_description() {
+        let base = std::env::temp_dir().join(format!("bokfell-edit-url-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        let repo = base.join("repo");
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["-c", "user.name=F", "-c", "user.email=f@example.invalid"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        let write_docs = |name: &str| {
+            write(
+                &repo.join("docs/antora.yml"),
+                &format!("name: {name}\nversion: ~\n"),
+            );
+        };
+        write_docs("demo");
+        write(
+            &repo.join("docs/modules/ROOT/pages/sub/a b.adoc"),
+            "= Page\n:description: The \"best\" & <only> page\n\n\
+             ({page-origin-type}|{page-origin-url}|{page-origin-start-path}|\
+             {page-origin-refname}|{page-origin-reftype}|{page-origin-refhash}|\
+             {page-edit-url})\n\n\
+             ifdef::page-origin-tag[tag]\n\nifdef::page-origin-worktree[worktree]\n",
+        );
+        write(
+            &repo.join("docs/modules/ROOT/pages/plain.adoc"),
+            "= Plain\n:description:\n",
+        );
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        git(&["tag", "v1"]);
+        git(&["remote", "add", "origin", "git@github.com:acme/widgets.git"]);
+
+        let playbook = base.join("bokfell.yml");
+        let page = |content: &str, name: &str| {
+            write(
+                &playbook,
+                &format!(
+                    "site: {{title: T}}\nruntime: {{cache_dir: cache}}\ncontent: {{{content}}}\n"
+                ),
+            );
+            let mut site = compose(&playbook, &ComposeOptions::default());
+            site.remove(&format!("demo/{name}.html")).unwrap()
+        };
+        let edit_link = |html: &str| {
+            let (before, _) = html.split_once("\">Edit this page</a>")?;
+            Some(before.rsplit_once("<a href=\"").unwrap().1.to_string())
+        };
+        let blob = "docs/modules/ROOT/pages/sub/a%20b.adoc";
+
+        // A directory inside a repository.
+        let html = page("sources: [{path: repo/docs}]", "sub/a b");
+        assert!(html.contains(
+            "<meta name=\"description\" content=\"The &quot;best&quot; &amp; &lt;only&gt; page\">"
+        ));
+        let link = format!("https://github.com/acme/widgets/edit/main/{blob}");
+        assert_eq!(edit_link(&html).as_deref(), Some(link.as_str()));
+        for expected in [
+            "(git|",
+            "https://github.com/acme/widgets.git|docs|main|branch|(worktree)|",
+            ">worktree<",
+        ] {
+            assert!(html.contains(expected), "{expected}: {html}");
+        }
+
+        let html = page("sources: [{path: repo/docs}]", "plain");
+        assert!(!html.contains("name=\"description\""));
+
+        // A tag is not editable, so its link shows the file.
+        let tag = "url: repo, tags: [v1], start_path: docs";
+        let html = page(&format!("sources: [{{{tag}}}]"), "sub/a b");
+        let link = format!("https://github.com/acme/widgets/blob/v1/{blob}");
+        assert_eq!(edit_link(&html).as_deref(), Some(link.as_str()));
+        assert!(html.contains("|docs|v1|tag|"), "{html}");
+        assert!(html.contains(">tag<") && !html.contains(">worktree<"));
+
+        // The source's setting wins over the one for all sources.
+        let pattern = "https://ex.org/{refname}/{path}";
+        let html = page(
+            &format!("edit_url: false, sources: [{{{tag}, edit_url: '{pattern}'}}]"),
+            "sub/a b",
+        );
+        let link = format!("https://ex.org/v1/{blob}");
+        assert_eq!(edit_link(&html).as_deref(), Some(link.as_str()));
+        let html = page(&format!("edit_url: false, sources: [{{{tag}}}]"), "sub/a b");
+        assert_eq!(edit_link(&html), None);
+
+        // A detached HEAD, as in many CI checkouts.
+        git(&["checkout", "-q", "--detach"]);
+        let html = page("sources: [{path: repo/docs}]", "plain");
+        assert_eq!(
+            edit_link(&html).as_deref(),
+            Some("https://github.com/acme/widgets/edit/HEAD/docs/modules/ROOT/pages/plain.adoc")
+        );
+
+        // An unknown host.
+        git(&["remote", "set-url", "origin", "https://git.example.org/a/b"]);
+        let html = page("sources: [{path: repo/docs}]", "plain");
+        assert_eq!(edit_link(&html), None);
 
         std::fs::remove_dir_all(&base).ok();
     }

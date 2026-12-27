@@ -23,8 +23,8 @@ at all.
   `page-component-title`, `page-component-latest-version`, and the rest
   of Antora's `page-component-*` attributes, plus `page-module`,
   `page-relative-src-path`, `attachmentsdir`, `examplesdir`, and
-  `partialsdir`. The `page-origin-*` and `page-edit-url` attributes are
-  not set yet.
+  `partialsdir`, and the `page-origin-*` and `page-edit-url` attributes
+  (except `page-origin-private`).
 - **Navigation**: `nav.adoc` files listed in `antora.yml`, rendered as
   nested lists.
 - **URL rules**: the `ROOT` component and module segments drop out of
@@ -68,6 +68,14 @@ Two details differ from Antora on purpose:
 - Sitemap entries have no `lastmod`. Antora states the time of the build,
   not of the page's last change.
 
+`edit_url` works as in Antora, on a source or on `content` for all of
+them: by default, pages from GitHub, GitLab, Bitbucket, and Pagure get an
+"Edit this page" link, `false` turns it off, and a pattern such as
+`'{web_url}/blob/{refname}/{path}'` serves other hosts. The pages of a
+`path` source inside a git repository link to that repository's remote and
+current branch. Antora's default UI links to the local file instead unless
+the `CI` variable is set; in Bokfell, `bokfell serve` opens local files.
+
 Local directories use `- path: ../repo/docs` instead of `url`. Branch and
 tag patterns support `*` globs, `!` negation, and `HEAD`.
 
@@ -109,7 +117,7 @@ it exits non-zero. Two things differ:
   JavaScript runtime; renderer features come from `asciidoc-html5`).
 - **UI bundles**: theming is a directory of file overrides
   (see [THEMING.md](THEMING.md)), not a zipped UI project.
-- `edit_url`, per-component `start_page`, multiple `start_paths` on one
+- Per-component `start_page`, multiple `start_paths` on one
   source, git credential configuration, and redirects (on the roadmap —
   `PLAN.md` §10).
 - `site.robots`: add a `robots.txt` to the published site yourself.

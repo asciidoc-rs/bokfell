@@ -54,10 +54,7 @@ impl PageInfo {
         let title_text = document
             .doctitle_sanitized()
             .map(|title| bokfell_search::decode_entities(&title));
-        let nav_text = match &*document.attribute_value("navtitle") {
-            InterpretedValue::Value(v) => Some(bokfell_search::decode_entities(v)),
-            _ => title_text.clone(),
-        };
+        let nav_text = plain_attribute(document, "navtitle").or_else(|| title_text.clone());
 
         PageInfo {
             url,
@@ -67,6 +64,14 @@ impl PageInfo {
             refs,
             reftext_to_id,
         }
+    }
+}
+
+/// The value of a document attribute as plain text, not HTML-escaped.
+pub(crate) fn plain_attribute(document: &Document, name: &str) -> Option<String> {
+    match &*document.attribute_value(name) {
+        InterpretedValue::Value(v) => Some(bokfell_search::decode_entities(v)),
+        _ => None,
     }
 }
 
