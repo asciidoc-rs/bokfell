@@ -24,8 +24,14 @@
 {{ versions_html | safe }}
 {{ nav_html | safe }}
   </nav>
-  <main class="doc">
-{% if coverage or diff or edit_href %}    <div class="page-overlays">
+  <main class="doc{% if page.toc_html %} has-toc{% endif %}">
+    <div class="page-toolbar">
+{% if page.breadcrumbs %}    <nav class="breadcrumbs" aria-label="Breadcrumbs">
+      <ol>
+{% for crumb in page.breadcrumbs %}        <li>{% if crumb.href %}<a href="{{ crumb.href | safe }}"{% if loop.last %} aria-current="page"{% endif %}>{{ crumb.text }}</a>{% else %}{{ crumb.text }}{% endif %}</li>
+{% endfor %}      </ol>
+    </nav>
+{% endif %}{% if coverage or diff or edit_href %}    <div class="page-overlays">
 {% if edit_href %}      <a href="{{ edit_href | safe }}">Edit this page</a>
 {% endif %}{% if diff %}      <div class="overlay-badge diff-badge">
 {% if diff.new_page %}        <button id="bokfell-diff-toggle" type="button" aria-pressed="false"
@@ -40,11 +46,22 @@
         <a href="{{ coverage.dashboard_href | safe }}">all pages</a>
       </div>
 {% endif %}    </div>
-{% endif %}    <article>
+{% endif %}    </div>
+    <article>
 {% if page.title_html %}      <h1 class="page-title">{{ page.title_html | safe }}</h1>
+{% endif %}{% if page.toc_html %}      <nav class="page-toc" aria-labelledby="page-toc-title">
+        <div class="page-toc-menu">
+          <p class="page-toc-title" id="page-toc-title">{{ page.toc_title }}</p>
+{{ page.toc_html | safe }}
+        </div>
+      </nav>
 {% endif %}{{ page.contents | safe }}
     </article>
-  </main>
+{% set previous = page.previous if page.pagination != "next" else none %}{% set next = page.next if page.pagination != "prev" else none %}{% if page.pagination is not none and (previous or next) %}    <nav class="pagination" aria-label="Pagination">
+{% if previous %}      <a class="prev" rel="prev" href="{{ previous.href | safe }}">{{ previous.text }}</a>
+{% endif %}{% if next %}      <a class="next" rel="next" href="{{ next.href | safe }}">{{ next.text }}</a>
+{% endif %}    </nav>
+{% endif %}  </main>
 </div>
 <footer class="site-footer">
   <p>Built with <a href="https://github.com/asciidoc-rs/bokfell">Bokfell</a>.</p>

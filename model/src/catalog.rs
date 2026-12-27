@@ -492,6 +492,28 @@ impl ContentCatalog {
             .copied()
     }
 
+    /// The page a component version starts at: its `start_page`, else the
+    /// `ROOT` module's index page. `None` when it has neither.
+    pub fn start_page_of(&self, component: &Component) -> Option<&VirtualFile> {
+        let from = Coords {
+            component: component.desc.name.clone(),
+            version: component.desc.version.clone(),
+            module: "ROOT".to_string(),
+            family: Family::Page,
+            path: String::new(),
+        };
+        [component.desc.start_page(), "index.adoc"]
+            .into_iter()
+            .filter_map(ResourceRef::parse)
+            .filter_map(|reference| self.resolve(&reference, &from, Family::Page))
+            .find(|file| {
+                file.url.is_some()
+                    && file.coords.family == Family::Page
+                    && file.coords.component == from.component
+                    && file.coords.version == from.version
+            })
+    }
+
     /// Every version of the page (or other resource) at `coords`: each of
     /// the component's versions, highest first, paired with that version's
     /// matching file when it exists.

@@ -27,7 +27,7 @@ use bokfell_render::{
     DiffBase, PageBlockChange, PageDiff, Pipeline, RenderedPage, RenderedSite, NOT_FOUND_URL,
 };
 use bokfell_theme::{
-    coverage_level, escape_html, CoverageView, DiffView, PageContext, Theme, VersionLink,
+    coverage_level, escape_html, CoverageView, DiffView, PageContext, PageNav, Theme, VersionLink,
 };
 use clap::{Parser as ClapParser, Subcommand, ValueEnum};
 
@@ -498,6 +498,7 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             title_text: Some(title),
             contents,
             nav: &empty_nav,
+            page_nav: PageNav::default(),
             home_url: ROOT_INDEX_URL,
             description: None,
             edit_url: None,
@@ -532,6 +533,10 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             ))
             .copied()
             .unwrap_or(&empty_nav);
+
+        let component = pipeline.catalog().components().iter().find(|c| {
+            c.desc.name == page.coords.component && c.desc.version == page.coords.version
+        });
 
         // This page in another version of its component, which may have it
         // under a new name and keep the old one as an alias.
@@ -579,6 +584,16 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             title_text: page.title_text.as_deref(),
             contents: &page.contents,
             nav,
+            page_nav: PageNav {
+                component_title: component.map(|c| c.desc.title()),
+                component_url: component
+                    .and_then(|c| pipeline.catalog().start_page_of(c))
+                    .and_then(|file| file.url.as_deref()),
+                nav_text: page.nav_text.as_deref(),
+                pagination: page.pagination.as_deref(),
+                toc_html: page.toc_html.as_deref(),
+                toc_title: page.toc_title.as_deref(),
+            },
             home_url: ROOT_INDEX_URL,
             description: page.description.as_deref(),
             edit_url: page.edit_url.as_deref(),
@@ -1909,6 +1924,92 @@ mod tests {
         git(&["remote", "set-url", "origin", "https://git.example.org/a/b"]);
         let html = page("sources: [{path: repo/docs}]", "plain");
         assert_eq!(edit_link(&html), None);
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn pages_get_navigation_aids() {
+        let base = std::env::temp_dir().join(format!("bokfell-page-nav-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        let page = |path: &str, text: &str| write(&base.join("modules/ROOT").join(path), text);
+        write(
+            &base.join("bokfell.yml"),
+            "site: {title: T}\ncontent: {sources: [{path: .}]}\n\
+             asciidoc: {attributes: {page-pagination: ''}}\n",
+        );
+        write(
+            &base.join("antora.yml"),
+            "name: demo\ntitle: Demo\nversion: ~\nstart_page: start.adoc\n\
+             nav: [modules/ROOT/nav.adoc]\n",
+        );
+        page(
+            "nav.adoc",
+            ".xref:guide.adoc[Guides]\n* xref:a.adoc[]\n* link:a.html[Not a page]\n\
+             * xref:attachment$data.zip[Data]\n\n\
+             .Rest\n* xref:b.adoc[The & B]\n",
+        );
+        page("attachments/data.zip", "zip");
+        page("pages/index.adoc", "= Index\n");
+        page("pages/start.adoc", "= Start\n");
+        page("pages/guide.adoc", "= Guide\n:page-toclevels: 0\n\n== S\n");
+        page(
+            "pages/a.adoc",
+            "= A\n:navtitle: Short A\n:sectnums:\n\n[#one]\n== One `x` xref:b.adoc[]\n\n\
+             === Two\n\n==== Three\n",
+        );
+        page(
+            "pages/b.adoc",
+            "= B\n:page-toclevels: 1\n:page-toctitle: On this page\n\n== One\n\n=== Two\n",
+        );
+
+        let site = compose(&base.join("bokfell.yml"), &ComposeOptions::default());
+        let contains = |url: &str, parts: &[&str]| {
+            for part in parts {
+                assert!(site[url].contains(part), "{part}: {}", site[url]);
+            }
+        };
+        contains(
+            "demo/a.html",
+            &[
+                // The title of a list is the parent of its items.
+                "<li><a href=\"start.html\">Demo</a></li>",
+                "<li><a href=\"guide.html\">Guides</a></li>",
+                "<li><a href=\"a.html\" aria-current=\"page\">Short A</a></li>",
+                "rel=\"prev\" href=\"guide.html\">Guides</a>",
+                "rel=\"next\" href=\"b.html\">The &amp; B</a>",
+                ">Contents</p>",
+                "<a href=\"#one\">1. One <code>x</code> B</a>",
+                "<a href=\"#_two\">1.1. Two</a>",
+            ],
+        );
+        assert!(!site["demo/a.html"].contains("href=\"#_three\""));
+        contains(
+            "demo/b.html",
+            &[
+                "<li>Rest</li>",
+                ">On this page</p>",
+                "<a href=\"#_one\">One</a>",
+            ],
+        );
+        assert!(!site["demo/b.html"].contains("href=\"#_two\""));
+        assert!(!site["demo/b.html"].contains("rel=\"next\""));
+        contains(
+            "demo/start.html",
+            &["rel=\"next\" href=\"guide.html\">Guides</a>"],
+        );
+        assert!(!site["demo/guide.html"].contains("page-toc"));
+
+        // Not in the navigation: breadcrumbs alone.
+        contains(
+            "demo/index.html",
+            &["<li><a href=\"index.html\" aria-current=\"page\">Index</a></li>"],
+        );
+        for part in ["class=\"pagination\"", "page-toc"] {
+            assert!(!site["demo/index.html"].contains(part));
+            assert!(!site["404.html"].contains(part));
+        }
+        assert!(!site["404.html"].contains("breadcrumbs"));
 
         std::fs::remove_dir_all(&base).ok();
     }

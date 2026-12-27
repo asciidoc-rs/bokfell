@@ -22,7 +22,7 @@ mod versions;
 
 pub use catalog::{CatalogError, Component, ContentCatalog, ContentRoot, Coords, VirtualFile};
 pub use descriptor::{AsciiDocConfig, ComponentDescriptor, DescriptorError};
-pub use nav::{NavItem, NavTree};
+pub use nav::{NavItem, NavPosition, NavTree};
 pub use origin::{public_repo_url, EditUrl, Origin, RefType};
 pub use playbook::{
     path_glob_match, CoverageConfig, Playbook, PlaybookError, RuntimeConfig, ScanConfig,

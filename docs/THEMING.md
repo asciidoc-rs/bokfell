@@ -25,6 +25,11 @@ Every page renders through the template with this context:
 | `page.description` | The page's `description` attribute as plain text, for `<meta name="description">`. Absent when not set. |
 | `page.contents` | The rendered page body (embedded HTML) — emit with `\| safe`. |
 | `page.url` | The page's site-root-relative URL. |
+| `page.breadcrumbs` | The path to the page: a list of `text` (plain text) and `href` (absent for a label without a link). It starts with the component's title and ends with the page itself. Empty on generated pages. |
+| `page.previous` / `page.next` | The neighbors of the page in navigation order, each with `text` and `href`. Absent when there is none. Present whether or not the author asked for pagination. |
+| `page.pagination` | The value of the `page-pagination` attribute, often an empty string; `none` when not set. The built-in layout shows `page.previous` and `page.next` when it is set, or only one of them for `prev` or `next`. |
+| `page.toc_html` | Links to the page's sections as nested `<ul>` lists (`\| safe`), down to the level in the `page-toclevels` attribute (default 2). Absent when the page has no sections. |
+| `page.toc_title` | The heading for that list: the `page-toctitle` attribute, or `Contents`. |
 | `bokfell_version` | The generator version. |
 | `nav_html` | The component version's navigation tree as nested `<ul>` lists, links relativized to the page (`\| safe`). |
 | `versions_html` | The page-version selector, empty for single-version components (`\| safe`). |

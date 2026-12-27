@@ -7,7 +7,7 @@ use std::{path::PathBuf, sync::Arc};
 use bokfell_coverage::{BlockState, CoverageData, CoverageScope};
 use bokfell_model::{ContentCatalog, Family};
 use bokfell_render::Pipeline;
-use bokfell_theme::{PageContext, Theme};
+use bokfell_theme::{PageContext, PageNav, Theme};
 
 fn write(path: &std::path::Path, content: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -158,6 +158,7 @@ fn builds_a_cross_referenced_site() {
             title_text: setup.title_text.as_deref(),
             contents: &setup.contents,
             nav,
+            page_nav: PageNav::default(),
             home_url: "index.html",
             description: None,
             edit_url: None,

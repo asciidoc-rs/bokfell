@@ -31,7 +31,13 @@ at all.
   `partialsdir`, and the `page-origin-*` and `page-edit-url` attributes
   (except `page-origin-private`).
 - **Navigation**: `nav.adoc` files listed in `antora.yml`, rendered as
-  nested lists.
+  nested lists. A list's title is the parent of its items.
+- **Page navigation**: breadcrumbs, a list of the page's sections
+  (`page-toclevels` and `page-toctitle` adjust it, and `page-toclevels: 0`
+  turns it off), and links to the previous and next page when
+  `page-pagination` is set (only one of them for `prev` or `next`).
+  They skip attachments and images in the navigation, which Antora links
+  to.
 - **URL rules**: the `ROOT` component and module segments drop out of
   URLs, versionless components omit the version segment, images publish
   under `_images/`, and the latest version is the first non-prerelease in

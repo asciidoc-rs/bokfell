@@ -10,7 +10,7 @@ use asciidoc_parser::{
     inlines::{InlineNode, RefVariant},
     Document,
 };
-use bokfell_model::{ContentCatalog, Coords, NavItem, NavTree, ResourceRef};
+use bokfell_model::{ContentCatalog, Coords, Family, NavItem, NavTree, ResourceRef};
 
 use crate::{inline_text::inline_text, resolver::SiteIndex};
 
@@ -27,13 +27,25 @@ pub(crate) struct NavContext<'a> {
 pub(crate) fn extend_tree(tree: &mut NavTree, document: &Document, context: &mut NavContext<'_>) {
     for block in document.child_blocks() {
         if let Block::List(list) = block {
+            // A titled list is one entry, with the list's items below it.
+            let mut titled = list.title_content().map(|title| {
+                let mut entry = NavItem {
+                    html: title.rendered().to_string(),
+                    ..Default::default()
+                };
+                fill_from_inlines(&mut entry, title.inlines(), context);
+                entry
+            });
+            let items = match &mut titled {
+                Some(entry) => &mut entry.children,
+                None => &mut tree.items,
+            };
             for child in list.child_blocks() {
                 if let Block::ListItem(item) = child {
-                    if let Some(nav_item) = nav_item(item, context) {
-                        tree.items.push(nav_item);
-                    }
+                    items.extend(nav_item(item, context));
                 }
             }
+            tree.items.extend(titled);
         }
     }
 }
@@ -100,6 +112,7 @@ fn fill_from_inlines(
                             Some(fragment) => format!("{url}#{fragment}"),
                             None => url.to_string(),
                         });
+                        entry.is_page = file.coords.family == Family::Page;
 
                         // An xref with no supplied text takes the target
                         // page's title.

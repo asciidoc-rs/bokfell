@@ -183,6 +183,108 @@ a:hover { text-decoration: underline; }
 
 .doc .sectionbody > .paragraph:first-child p { margin-top: 0; }
 
+/* ── Page navigation ────────────────────────────────────────────────── */
+
+.page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1.2rem;
+  max-width: 46rem;
+}
+
+.page-toolbar > * { margin-bottom: 1rem; }
+
+.breadcrumbs {
+  font-size: 0.85rem;
+  color: var(--bf-muted);
+}
+
+.doc .breadcrumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.breadcrumbs li:not(:last-child)::after {
+  content: "/";
+  margin: 0 0.5rem;
+}
+
+.breadcrumbs a[aria-current] { color: inherit; }
+
+.pagination {
+  display: flex;
+  justify-content: space-between;
+  gap: 2rem;
+  max-width: 46rem;
+  margin-top: 3rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--bf-border);
+}
+
+.pagination .next { margin-left: auto; text-align: right; }
+.pagination .prev::before { content: "← " / ""; }
+.pagination .next::after { content: " →" / ""; }
+
+/* On-page contents: below the title, or beside the article where there is
+   room for it. */
+.page-toc {
+  margin: 0 0 1.5rem;
+  font-size: 0.88rem;
+}
+
+.doc .page-toc-title {
+  margin: 0 0 0.4rem;
+  font-weight: 700;
+}
+
+.doc .page-toc ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.doc .page-toc ul ul a { padding-left: 1.6rem; }
+.doc .page-toc ul ul ul a { padding-left: 2.4rem; }
+
+.page-toc a {
+  display: block;
+  padding: 0.15rem 0 0.15rem 0.8rem;
+  border-left: 2px solid var(--bf-border);
+  color: var(--bf-muted);
+}
+
+.page-toc a:hover {
+  color: var(--bf-accent);
+  border-left-color: var(--bf-accent);
+  text-decoration: none;
+}
+
+@media (min-width: 76rem) {
+  .doc.has-toc { padding-right: 18rem; }
+  .doc.has-toc article { position: relative; }
+
+  /* As tall as the article, so that the list can stay in view. */
+  .page-toc {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(100% + 2rem);
+    width: 14rem;
+    margin: 0;
+  }
+
+  .page-toc-menu {
+    position: sticky;
+    top: 1.5rem;
+    max-height: calc(100vh - 3rem);
+    overflow-y: auto;
+  }
+}
+
 /* Asciidoctor block shapes. */
 
 .doc .paragraph p { margin: 0.75rem 0; }
@@ -391,12 +493,12 @@ a:hover { text-decoration: underline; }
    badge (PLAN.md §9.1), per-block shading while the body carries
    .coverage-overlay / .diff-overlay, and the generated index pages. */
 .page-overlays {
-  float: right;
   display: flex;
-  gap: 1.2rem;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.2rem;
   align-items: baseline;
   font-size: 0.8rem;
-  margin: 1.5rem 2rem 0 1rem;
+  margin-left: auto;
 }
 
 .overlay-badge {
