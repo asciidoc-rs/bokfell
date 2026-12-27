@@ -1945,9 +1945,11 @@ mod tests {
         );
         page(
             "nav.adoc",
-            ".xref:guide.adoc[Guides]\n* xref:a.adoc[]\n* link:a.html[Not a page]\n\n\
+            ".xref:guide.adoc[Guides]\n* xref:a.adoc[]\n* link:a.html[Not a page]\n\
+             * xref:attachment$data.zip[Data]\n\n\
              .Rest\n* xref:b.adoc[The & B]\n",
         );
+        page("attachments/data.zip", "zip");
         page("pages/index.adoc", "= Index\n");
         page("pages/start.adoc", "= Start\n");
         page("pages/guide.adoc", "= Guide\n:page-toclevels: 0\n\n== S\n");

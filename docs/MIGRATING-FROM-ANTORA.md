@@ -36,6 +36,8 @@ at all.
   (`page-toclevels` and `page-toctitle` adjust it, and `page-toclevels: 0`
   turns it off), and links to the previous and next page when
   `page-pagination` is set (only one of them for `prev` or `next`).
+  They skip attachments and images in the navigation, which Antora links
+  to.
 - **URL rules**: the `ROOT` component and module segments drop out of
   URLs, versionless components omit the version segment, images publish
   under `_images/`, and the latest version is the first non-prerelease in

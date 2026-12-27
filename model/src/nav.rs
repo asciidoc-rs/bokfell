@@ -18,10 +18,10 @@ pub struct NavItem {
     /// to a page in the site.
     pub url: Option<String>,
 
-    /// Whether `url` came from a cross-reference to a resource of the site,
-    /// rather than from a link macro. Only such entries can be the previous
-    /// or next page.
-    pub internal: bool,
+    /// Whether the entry is a cross-reference to a page of the site, rather
+    /// than to an attachment or image, or a link macro. Only such entries
+    /// can be the previous or next page.
+    pub is_page: bool,
 
     /// Child entries.
     pub children: Vec<NavItem>,
@@ -99,9 +99,9 @@ impl NavTree {
 }
 
 impl NavItem {
-    /// The URL of the page an internal entry leads to, without the fragment.
+    /// The URL of the page a page entry leads to, without the fragment.
     fn page_url(&self) -> Option<&str> {
-        let url = self.url.as_deref().filter(|_| self.internal)?;
+        let url = self.url.as_deref().filter(|_| self.is_page)?;
         Some(url.split_once('#').map_or(url, |(page, _)| page))
     }
 }
@@ -139,7 +139,7 @@ mod tests {
         NavItem {
             text: text.to_string(),
             url: url.map(str::to_string),
-            internal: url.is_some_and(|url| !url.contains("://")),
+            is_page: url.is_some_and(|url| !url.contains("://")),
             children,
             ..Default::default()
         }

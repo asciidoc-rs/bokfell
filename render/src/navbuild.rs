@@ -10,7 +10,7 @@ use asciidoc_parser::{
     inlines::{InlineNode, RefVariant},
     Document,
 };
-use bokfell_model::{ContentCatalog, Coords, NavItem, NavTree, ResourceRef};
+use bokfell_model::{ContentCatalog, Coords, Family, NavItem, NavTree, ResourceRef};
 
 use crate::{inline_text::inline_text, resolver::SiteIndex};
 
@@ -112,7 +112,7 @@ fn fill_from_inlines(
                             Some(fragment) => format!("{url}#{fragment}"),
                             None => url.to_string(),
                         });
-                        entry.internal = true;
+                        entry.is_page = file.coords.family == Family::Page;
 
                         // An xref with no supplied text takes the target
                         // page's title.

@@ -345,8 +345,7 @@ fn page_links(ctx: &PageContext<'_>) -> PageLinks {
         text: text.to_string(),
         href: url.map(|url| escape_html(&ctx.href(url))),
     };
-    let item_link =
-        |item: &NavItem| link(&item.text, item.url.as_deref().filter(|_| item.internal));
+    let item_link = |item: &NavItem| link(&item.text, item.url.as_deref().filter(|_| item.is_page));
 
     let start_url = ctx.page_nav.component_url;
     let at_start = start_url == Some(ctx.url);
@@ -503,7 +502,7 @@ mod tests {
             html: String::new(),
             text: text.to_string(),
             url: url.map(str::to_string),
-            internal: url.is_some_and(|url| !url.contains("://")),
+            is_page: url.is_some_and(|url| !url.contains("://")),
             children,
         }
     }
