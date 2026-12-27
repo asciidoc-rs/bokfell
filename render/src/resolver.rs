@@ -38,7 +38,7 @@ pub struct PageInfo {
 
 impl PageInfo {
     /// Snapshots a parsed page.
-    pub fn from_document(url: String, document: &Document<'_>) -> Self {
+    pub fn from_document(url: String, document: &Document) -> Self {
         let mut refs = HashMap::new();
         let mut reftext_to_id = HashMap::new();
         for (id, entry) in document.catalog().entries() {
@@ -51,8 +51,8 @@ impl PageInfo {
         }
 
         let title_text = document.doctitle_sanitized();
-        let nav_text = match document.attribute_value("navtitle") {
-            InterpretedValue::Value(v) => Some(v),
+        let nav_text = match &*document.attribute_value("navtitle") {
+            InterpretedValue::Value(v) => Some(v.clone()),
             _ => title_text.clone(),
         };
 

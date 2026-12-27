@@ -192,7 +192,7 @@ One repo, one Cargo workspace, publishable crates prefixed with the project
 name (shown here as `bokfell-*`):
 
 ```
-bokfell/            CLI binary: build, serve, diff, coverage, init
+bokfell/            CLI binary: build, serve, coverage (planned: init)
 bokfell-model/      playbook + antora.yml parsing; component/version/module/
                     family model; resource IDs; the ContentCatalog (virtual
                     files, out-paths, URLs); nav model
@@ -202,8 +202,8 @@ bokfell-aggregate/  content sources → virtual files: local dirs, worktree
 bokfell-render/     catalog-aware conversion: deferred parse of all pages,
                     merged reference resolution (ReferenceResolver over the
                     ContentCatalog), asciidoc-html5 embedded rendering,
-                    syntect server-side highlighting, include resolution
-                    through the catalog
+                    include resolution through the catalog (planned:
+                    syntect highlighting of page code blocks)
 bokfell-theme/      minijinja templating, built-in default theme, theme-dir
                     overrides, page/site template model, nav/breadcrumb/
                     version-selector composition
@@ -234,9 +234,10 @@ playbook ─► aggregate ─► classify ─► parse (deferred) ─► resolve
                                                                                   └─ diff + coverage views
 ```
 
-Conversion parallelizes per page with rayon; the parse/resolve split uses
-`asciidoc-parser`'s two-phase API (§8) so cross-page references resolve against
-the whole site before any page renders.
+The parse/resolve split uses `asciidoc-parser`'s two-phase API (§8) so
+cross-page references resolve against the whole site before any page renders.
+Conversion is sequential today; parallelizing it per page with rayon is
+planned but not implemented.
 
 ## 7. What we take from Zola
 
@@ -309,25 +310,26 @@ here, revisited only with evidence):
 | Templates | `minijinja` (decided at M0) | Both minijinja and Tera 2 are maintained Jinja2-family engines in 2026. minijinja wins on a years-stable API, minimal dependencies, and Apache-2.0 licensing clarity; Tera 2's components feature is attractive but its 2.x API stabilized only weeks before M0. Revisit only with concrete evidence of a limitation |
 | Watcher | `notify-debouncer-full` (`notify`) | Ecosystem standard (Zola, cargo-watch); Zola's event-filtering layer maps the platform quirks to copy |
 | HTTP/WS | `axum` (dev server only) | What Zola converged on for serve+WS on one port; only `bokfell-serve` depends on it |
-| Highlighting | `syntect` | Build-time, no client JS. `giallo` (the TextMate-grammar highlighter Zola moved to in 0.22) was evaluated and ruled out: it is EUPL-1.2 (verified on crates.io, 2026-09), incompatible as a dependency of this MIT OR Apache-2.0 project |
-| Parallelism | `rayon` | Per-page conversion, matches Zola's model |
+| Highlighting | `syntect` | Build-time, no client JS. In use for the test sources the coverage overlay inlines; code blocks on pages are not highlighted yet. `giallo` (the TextMate-grammar highlighter Zola moved to in 0.22) was evaluated and ruled out: it is EUPL-1.2 (verified on crates.io, 2026-09), incompatible as a dependency of this MIT OR Apache-2.0 project |
+| Parallelism | `rayon` (planned, not yet a dependency) | Per-page conversion, matches Zola's model |
 | Diff primitives | `similar` | Word/line diffs for changed inline content |
 
 ## 8. Relationship to `asciidoc-parser` / `asciidoc-html5` (verified seams)
 
 The generator consumes the two existing crates through APIs that already
-exist — verified against `asciidoc-parser` **0.31.0** and `asciidoc-html5`
-**0.2.0**, the releases that landed the parser's **inline AST**. The parser
-now builds a structured inline tree per block (`Content::inlines`, nodes
+exist — first verified against `asciidoc-parser` 0.31.0 and `asciidoc-html5`
+0.2.0, the releases that landed the parser's **inline AST**, and updated
+2026-12-27 for the versions in use now, **0.37.0** and **0.6.0**. The parser
+builds a structured inline tree per block (`Content::inlines`, nodes
 implementing `HasSpan`) and folds it to HTML at parse time through the
 `InlineRenderer` trait (default `HtmlInlineRenderer`), caching the result
-(`Content::rendered_html` / `IsBlock::rendered_html_content`); the html5
+(`IsBlock::rendered_content`); the html5
 crate still consumes only the folded HTML, so the embed path is unchanged
 in shape.
 
 - **Two-phase parse and site-wide reference resolution**:
   `Parser::parse_deferred` +
-  `Document::resolve_references(resolver, renderer, parser)`, where
+  `Document::resolve_references(resolver, renderer)`, where
   `ReferenceResolver` is a public trait (`ResolutionContext` carries the
   raw target, provided text, and the parser-derived path destination) and
   path-bearing xref targets (`other-page.adoc#frag`) are deliberately left
@@ -336,33 +338,34 @@ in shape.
   translating resource IDs into site URLs — Antora-style xrefs with no
   upstream changes.
 - **Catalog-backed includes — no upstream hook needed**: the parser's
-  `IncludeFileHandler::resolve_target(source, target, attrlist, parser)`
+  `IncludeFileHandler::resolve_target(context)`
   receives every `include::` target and returns content, so a
   catalog-backed handler serves `partial$`/`example$` resource IDs (and
   content read from bare git repos) today. The plan previously flagged this
-  as a likely upstream ask; verification against 0.31.0 shows the trait
-  already suffices.
+  as a likely upstream ask; the trait already suffices.
 - **Embedded rendering**: `asciidoc_html5::convert_document*` with
-  `Options::embedded` produces body-only HTML for the theme layer, exactly as
+  `Options::standalone(false)` produces body-only HTML for the theme layer, exactly as
   Antora composes Asciidoctor's embeddable output into Handlebars layouts.
 - **Always-on source maps, now inline-deep**: every block carries a `Span`
   (line/col/byte offset), `Document::source_map().original_file_and_line()`
-  translates through includes, and with 0.31.0 every *inline node* carries
-  a span too. This powers diff anchoring (§9.1), coverage line→block
+  translates through includes, and every *inline node* carries a span
+  too. The map names the page's own lines by the file's *base name*, not
+  its path, so `bokfell-render` keeps the page's real path alongside. This powers diff anchoring (§9.1), coverage line→block
   mapping (§9.2), and click-to-source editing (§9.3) — at finer than block
   granularity where it matters.
 - **Catalogs**: `Document::catalog()` (ids, reftexts, footnotes; images/links
   with `catalog_assets`) feeds the site catalog, asset validation, and search
   extraction.
-- **Seam closed**: `asciidoc-html5` 0.2.1 shipped the
-  `load_deferred(source, &Options) -> (Document, Parser)` seam proposed in
+- **Seam closed**: `asciidoc-html5` 0.2.1 shipped the deferred-load seam
+  (now `load_deferred_with(source, &Options) -> Document`; the returned
+  document owns its source and keeps its options) proposed in
   [asciidoc-html5#330](https://github.com/asciidoc-rs/asciidoc-html5/issues/330),
   and 0.2.2 added the missing hook
   ([asciidoc-html5#337](https://github.com/asciidoc-rs/asciidoc-html5/issues/337)):
   `Options` now carries a custom `IncludeFileHandler`, so `bokfell-render`
   builds one `Options` per page (safe mode, attribute overrides, the
   catalog include handler, `input_file`, embedded output,
-  `source_locations`) and loads through `load_deferred` — gaining
+  `source_locations`) and loads through `load_deferred_with` — gaining
   `Options::apply`'s full seeding. 0.2.2's opt-in `data-source-line`
   annotations
   ([asciidoc-html5#339](https://github.com/asciidoc-rs/asciidoc-html5/issues/339))
@@ -627,9 +630,10 @@ needs.
    this document now lives here (the copy in `asciidoc-html5` was removed).
 4. **Theme engine** — `minijinja` (see §7 table; decided 2026-09-06 at the
    M0 decision point).
-5. **Baseline crate versions** — M1 builds against `asciidoc-parser` 0.31.0
-   and `asciidoc-html5` 0.2.0, the inline-AST releases (§8, updated
-   2026-09-06).
+5. **Baseline crate versions** — `asciidoc-parser` 0.37.0 and
+   `asciidoc-html5` 0.6.0 (§8, updated 2026-12-27; M1 was built against
+   0.31.0 and 0.2.0, the inline-AST releases). Both need Rust 1.97, which
+   sets Bokfell's MSRV.
 
 **Open:**
 

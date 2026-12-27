@@ -31,8 +31,7 @@ implement an RFC rule, claim its paragraph from the test that verifies it.
 
 A Cargo workspace; directory → package:
 
-- `cli/` — `bokfell`, the **binary** (`build`, `serve`, `diff`, `coverage`,
-  `init`).
+- `cli/` — `bokfell`, the **binary** (`build`, `serve`, `coverage`).
 - `model/` — `bokfell-model`: playbook + `antora.yml` parsing, the
   component/version/module/family model, resource IDs, the content catalog,
   the nav model.
@@ -94,7 +93,7 @@ reimplement from the described behavior.
 - **Comments:** put a blank line before a code comment (unless it is the
   first line of its block), so the comment visually attaches to the code it
   precedes.
-- **Edition:** Rust 2021. **MSRV:** 1.88.0 (matching `asciidoc-parser` and
+- **Edition:** Rust 2021. **MSRV:** 1.97.0 (matching `asciidoc-parser` and
   `asciidoc-html5`; verified in CI). **License:** `MIT OR Apache-2.0`.
 - **Antora compatibility:** repository-side formats (`antora.yml`,
   `nav.adoc`, the module/family layout, resource IDs, URL and version

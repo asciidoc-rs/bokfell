@@ -102,19 +102,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "asciidoc-html5"
-version = "0.2.3"
+name = "archery"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c531203863eb8e287364b7de9c914bb68fb3b01b3758c5905dc31a4fb919fc96"
+checksum = "33ca55ee147b1926dbea904f50fe4902494e97bc742205abbbf10c709e43815f"
+dependencies = [
+ "triomphe",
+]
+
+[[package]]
+name = "asciidoc-html5"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8028d6d4e17de06ffe4c0ea97324e089aad2d8c7de993a6044643ed4d91a3ec1"
 dependencies = [
  "asciidoc-parser",
 ]
 
 [[package]]
 name = "asciidoc-parser"
-version = "0.31.2"
+version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54a50e21f699445ec37656de34bb0a9c191e31dc8f4805687ef3f38e09a0cf0f"
+checksum = "aa0b032e82820a6b214d0529cf5ffedaefd944025f264465293d661cdc75d65b"
 dependencies = [
  "ahash",
  "bytecount",
@@ -122,6 +131,7 @@ dependencies = [
  "percent-encoding",
  "regex",
  "regex-automata",
+ "rpds",
  "self_cell",
  "thiserror",
 ]
@@ -2524,6 +2534,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpds"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e025feb26210bc196b908e72deb063b1b4000754304341cbc168a1e72c857ebc"
+dependencies = [
+ "archery",
+ "smallvec",
+]
+
+[[package]]
 name = "rustix"
 version = "1.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3131,6 +3151,12 @@ checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
 ]
+
+[[package]]
+name = "triomphe"
+version = "0.1.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d15f4f5898bcfc5d8a8e45ed30b2f108d710c1a2e5489dbf80e078f707181bc"
 
 [[package]]
 name = "try-lock"
