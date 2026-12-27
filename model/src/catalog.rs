@@ -167,12 +167,7 @@ impl ContentCatalog {
                 // descriptor can change which files are navigation, so the
                 // whole component version is cataloged afresh.
                 let component = &mut self.components[position];
-                component.desc = component.desc.overridden_by(&desc).map_err(|source| {
-                    DescriptorError::Invalid {
-                        path: descriptor_path.display().to_string(),
-                        source,
-                    }
-                })?;
+                component.desc.override_with(desc);
                 component.roots.push(root.to_path_buf());
                 self.remove_files_of(&key.0, key.1.as_deref());
                 position
@@ -742,11 +737,12 @@ mod tests {
         write("a/modules/ROOT/pages/index.adoc", "= Index\n");
 
         // The second source overrides only the keys it states, and its nav
-        // list names a file that lives in the first source.
+        // list names a file that lives in the first source, a file twice,
+        // and a file that no source has.
         write(
             "b/antora.yml",
             "name: demo\nversion: '1.0'\ntitle: Second\n\
-             nav:\n- modules/api/nav.adoc\n- modules/ROOT/nav.adoc\n",
+             nav:\n- modules/api/nav.adoc\n- modules/ROOT/nav.adoc\n- modules/api/nav.adoc\n- gone.adoc\n",
         );
         write("b/modules/api/nav.adoc", "* xref:options.adoc[]\n");
         write("b/modules/api/pages/options.adoc", "= Options\n");
@@ -769,6 +765,7 @@ mod tests {
             [
                 &base.join("b/modules/api/nav.adoc"),
                 &base.join("a/modules/ROOT/nav.adoc"),
+                &base.join("a/gone.adoc"),
             ]
         );
         for file in catalog.files() {
