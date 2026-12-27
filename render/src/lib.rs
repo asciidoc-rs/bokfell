@@ -9,7 +9,7 @@
 //! 2. **Site-wide reference resolution**: each page's references resolve
 //!    against a snapshot index of every page ([`Document::resolve_references`]
 //!    with a [`PageResolver`]).
-//! 3. **Embedded rendering** through `asciidoc-html5` (`convert_document_with`,
+//! 3. **Embedded rendering** through `asciidoc-html5` (`convert_document`,
 //!    body-only output for the theme layer).
 //!
 //! [`Document::resolve_references`]: asciidoc_parser::Document::resolve_references
@@ -20,9 +20,12 @@ mod inline_text;
 mod navbuild;
 mod resolver;
 
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use asciidoc_parser::{parser::HtmlInlineRenderer, Parser, SafeMode};
+use asciidoc_parser::{parser::HtmlInlineRenderer, warnings::WarningSeverity, SafeMode};
 pub use blockmap::client_selector as overlay_client_selector;
 use bokfell_coverage::{CoverageDatabase, CoverageScope, MeasuredPage, PageCoverage, SpecBlock};
 use bokfell_diff::{diff_blocks, BlockChange};
@@ -73,7 +76,7 @@ pub struct RenderedPage {
     /// starts at — the click-to-source targets for the edit round-trip
     /// (PLAN.md §9.3). `None` for a block whose origin can't be traced
     /// to a file.
-    pub block_sources: Vec<Option<(std::path::PathBuf, usize)>>,
+    pub block_sources: Vec<Option<(PathBuf, usize)>>,
     /// Per overlay block, the 1-based *preprocessed* line its span starts
     /// at — the value the rendered container's `data-source-line`
     /// attribute carries, letting the client anchor overlays exactly.
@@ -161,26 +164,33 @@ struct ParsedPage {
     coords: Coords,
     url: String,
     /// The parser's `primary_file_name` for this page — the name the
-    /// source map reports for the page's own (top-level) lines. Matches
-    /// the canonicalized path `Options::input_file` sets.
+    /// source map reports for the page's own (top-level) lines. This is
+    /// only the *base name* of the path `Options::input_file` was given,
+    /// so it identifies the page within its own source map but can't
+    /// locate the file; use `src_path` for that.
     primary_file_name: String,
-    /// The options the page was loaded with (also drive its conversion).
-    options: asciidoc_html5::Options,
-    parser: Parser,
-    document: asciidoc_parser::Document<'static>,
+    /// The page's source file, as an absolute path where possible.
+    src_path: PathBuf,
+    document: asciidoc_html5::Document,
     warnings: Vec<String>,
 }
 
 /// The name `Options::input_file` will register as the parser's primary
-/// file name: the canonicalized path, falling back to an absolutized or
-/// verbatim one — mirrored here so source-map origins compare equal.
-fn primary_name_for(path: &std::path::Path) -> String {
+/// file name — the path's base name — mirrored here so source-map origins
+/// compare equal.
+fn primary_name_for(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// The path click-to-source reports for a page: canonicalized, falling back
+/// to an absolutized or verbatim one.
+fn absolute_source_path(path: &Path) -> PathBuf {
     path.canonicalize()
         .ok()
         .or_else(|| std::env::current_dir().ok().map(|cwd| cwd.join(path)))
         .unwrap_or_else(|| path.to_path_buf())
-        .display()
-        .to_string()
 }
 
 impl Pipeline {
@@ -288,17 +298,15 @@ impl Pipeline {
                 .get(&page.coords)
                 .expect("every parsed page was indexed");
             let page_resolver = PageResolver::new(&self.catalog, &index, page.coords.clone(), own);
-            let reference_warnings = page.document.resolve_references(
-                &page_resolver,
-                &HtmlInlineRenderer {},
-                &page.parser,
-            );
+            let reference_warnings = page
+                .document
+                .resolve_references(&page_resolver, &HtmlInlineRenderer::new());
             for warning in reference_warnings {
                 page.warnings
                     .push(format!("unresolved reference: {}", warning.target));
             }
 
-            let contents = asciidoc_html5::convert_document_with(&page.document, &page.options);
+            let contents = asciidoc_html5::convert_document(&page.document);
             let coverage = self.page_coverage(page);
             let overlay = blockmap::overlay_blocks(&page.document);
             let block_sources = self.block_sources(page, &overlay);
@@ -344,10 +352,13 @@ impl Pipeline {
         })?;
 
         let options = self.build_options(file, component, Some(&url));
-        let (document, parser) = asciidoc_html5::load_deferred(&source, &options);
+        let document = asciidoc_html5::load_deferred_with(&source, &options);
 
+        // Debug and Info entries are diagnostics a host suppresses by default
+        // (an absent `opts=optional` include, say), not problems.
         let warnings = document
             .warnings()
+            .filter(|w| w.severity >= WarningSeverity::Warning)
             .map(|w| format!("{w:?}"))
             .collect::<Vec<_>>();
 
@@ -355,8 +366,7 @@ impl Pipeline {
             coords: file.coords.clone(),
             url,
             primary_file_name: primary_name_for(&file.src_path),
-            options,
-            parser,
+            src_path: absolute_source_path(&file.src_path),
             document,
             warnings,
         })
@@ -387,7 +397,7 @@ impl Pipeline {
             .safe_mode(SafeMode::Safe)
             .input_file(&file.src_path)
             .include_file_handler(include_handler)
-            .embedded(true)
+            .standalone(false)
             .source_locations(true);
 
         // Site-wide attributes, then the component's (later wins).
@@ -436,7 +446,7 @@ impl Pipeline {
                 })?;
 
             let options = self.build_options(file, component, None);
-            let (document, _parser) = asciidoc_html5::load_deferred(&source, &options);
+            let document = asciidoc_html5::load_deferred_with(&source, &options);
 
             // Nav entries resolve as if from a page at the nav's module
             // root.
@@ -472,10 +482,10 @@ impl Pipeline {
                     // file (its `primary_file_name`, or `None` when no
                     // name was set): use the translated line.
                     Some(origin)
-                        if origin.0.is_none()
-                            || origin.0.as_deref() == Some(&page.primary_file_name) =>
+                        if origin.file.is_none()
+                            || origin.file.as_deref() == Some(&page.primary_file_name) =>
                     {
-                        Some((origin.1 as u32, block.line_count))
+                        Some((origin.line as u32, block.line_count))
                     }
                     // Include-origin content (or unmapped): none of this
                     // page's lines apply.
@@ -625,18 +635,18 @@ impl Pipeline {
         &self,
         page: &ParsedPage,
         overlay: &[blockmap::OverlayBlock],
-    ) -> Vec<Option<(std::path::PathBuf, usize)>> {
+    ) -> Vec<Option<(PathBuf, usize)>> {
         let source_map = page.document.source_map();
-        let root_dir = std::path::Path::new(&page.primary_file_name).parent();
+        let root_dir = page.src_path.parent();
 
         overlay
             .iter()
             .map(|block| {
                 let origin = source_map.original_file_and_line(block.start_line as usize)?;
-                match origin.0.as_deref() {
-                    None => Some((std::path::PathBuf::from(&page.primary_file_name), origin.1)),
+                match origin.file.as_deref() {
+                    None => Some((page.src_path.clone(), origin.line)),
                     Some(name) if name == page.primary_file_name => {
-                        Some((std::path::PathBuf::from(&page.primary_file_name), origin.1))
+                        Some((page.src_path.clone(), origin.line))
                     }
                     Some(target) => includes::resolve_include_source(
                         &self.catalog,
@@ -644,7 +654,7 @@ impl Pipeline {
                         root_dir,
                         target,
                     )
-                    .map(|file| (file, origin.1)),
+                    .map(|file| (file, origin.line)),
                 }
             })
             .collect()

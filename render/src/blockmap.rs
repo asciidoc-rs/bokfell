@@ -83,7 +83,7 @@ pub struct OverlayBlock {
 /// not content), every overlay-context block is emitted whole, and
 /// nothing inside an emitted block is walked — matching the client's
 /// outermost-only element collection.
-pub fn overlay_blocks<'src>(document: &'src Document<'src>) -> Vec<OverlayBlock> {
+pub fn overlay_blocks(document: &Document) -> Vec<OverlayBlock> {
     let mut out = Vec::new();
     let mut sections = Vec::new();
     walk(document.child_blocks(), &mut sections, &mut out);
@@ -91,7 +91,7 @@ pub fn overlay_blocks<'src>(document: &'src Document<'src>) -> Vec<OverlayBlock>
 }
 
 /// Just the diffable units of [`overlay_blocks`], in the same order.
-pub fn overlay_units<'src>(document: &'src Document<'src>) -> Vec<BlockUnit> {
+pub fn overlay_units(document: &Document) -> Vec<BlockUnit> {
     overlay_blocks(document)
         .into_iter()
         .map(|block| block.unit)
@@ -99,7 +99,7 @@ pub fn overlay_units<'src>(document: &'src Document<'src>) -> Vec<BlockUnit> {
 }
 
 /// Every section ID of a document, in document order.
-pub fn section_ids<'src>(document: &'src Document<'src>) -> Vec<String> {
+pub fn section_ids(document: &Document) -> Vec<String> {
     fn collect<'src>(blocks: impl Iterator<Item = &'src Block<'src>>, out: &mut Vec<String>) {
         for block in blocks {
             match block {

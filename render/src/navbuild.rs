@@ -15,9 +15,9 @@ use bokfell_model::{ContentCatalog, Coords, Family, NavItem, NavTree, ResourceRe
 use crate::{inline_text::inline_text, resolver::SiteIndex};
 
 /// Appends the top-level lists of one parsed nav file to `tree`.
-pub(crate) fn extend_tree<'src>(
+pub(crate) fn extend_tree(
     tree: &mut NavTree,
-    document: &'src Document<'src>,
+    document: &Document,
     catalog: &ContentCatalog,
     index: &SiteIndex,
     nav_coords: &Coords,
@@ -50,7 +50,7 @@ fn nav_item<'src>(
                 if let Some(inlines) = simple.inlines() {
                     fill_from_inlines(&mut entry, inlines, catalog, index, nav_coords);
                 }
-                if let Some(html) = simple.rendered_html_content() {
+                if let Some(html) = simple.rendered_content() {
                     entry.html = html.to_string();
                 }
             }
@@ -113,6 +113,10 @@ fn fill_from_inlines(
                 RefVariant::Link => {
                     entry.url = Some(reference.target.to_string());
                 }
+
+                // `RefVariant` is non-exhaustive; an unknown kind of
+                // reference leaves the entry an unlinked label.
+                _ => {}
             }
             break;
         }

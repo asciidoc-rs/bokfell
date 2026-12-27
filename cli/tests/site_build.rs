@@ -171,6 +171,49 @@ fn builds_a_cross_referenced_site() {
 }
 
 #[test]
+fn reports_problems_but_not_low_severity_diagnostics() {
+    let root = fixture_root("warnings");
+
+    // Same base name as the ROOT module's index page: each page must still
+    // trace to its own file.
+    write(
+        &root.join("modules/guide/pages/index.adoc"),
+        "= Guide\n\
+         \n\
+         include::partial$absent.adoc[opts=optional]\n\
+         \n\
+         include::partial$missing.adoc[]\n",
+    );
+
+    let mut catalog = ContentCatalog::new();
+    catalog.scan_source(&root).unwrap();
+    let site = Pipeline::new(catalog, Vec::new()).render_site().unwrap();
+    let page = site
+        .pages
+        .iter()
+        .find(|p| p.url == "demo/guide/index.html")
+        .expect("guide index rendered");
+
+    // An absent optional include is what the author asked for; an absent
+    // required one is a problem.
+    assert_eq!(page.warnings.len(), 1, "{:?}", page.warnings);
+    assert!(
+        page.warnings[0].contains("missing.adoc"),
+        "{:?}",
+        page.warnings
+    );
+
+    let source = page.block_sources[0].as_ref().expect("block source");
+    assert!(
+        source.0.ends_with("modules/guide/pages/index.adoc"),
+        "{source:?}"
+    );
+    assert_eq!(source.1, 5);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
 fn projects_coverage_onto_rendered_blocks() {
     let root = fixture_root("coverage");
 

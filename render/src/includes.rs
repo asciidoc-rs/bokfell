@@ -12,10 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use asciidoc_parser::{
-    attributes::Attrlist,
-    parser::{IncludeFileHandler, IncludeResolution, Parser},
-};
+use asciidoc_parser::parser::{IncludeContext, IncludeFileHandler, IncludeResolution};
 use bokfell_model::{ContentCatalog, Coords, Family, ResourceRef};
 
 /// Resolves `include::` targets through the content catalog.
@@ -101,13 +98,8 @@ pub fn resolve_include_source(
 }
 
 impl IncludeFileHandler for CatalogIncludeHandler {
-    fn resolve_target<'src>(
-        &self,
-        source: Option<&str>,
-        target: &str,
-        _attrlist: &Attrlist<'src>,
-        _parser: &Parser,
-    ) -> IncludeResolution {
+    fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+        let (source, target) = (context.source(), context.target());
         let from = self.coords_for(source);
 
         // Resource-ID resolution first. Includes default to the partial
