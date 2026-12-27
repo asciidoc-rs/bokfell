@@ -13,7 +13,9 @@ use asciidoc_parser::{
     document::{Document, InterpretedValue, RefEntry},
     parser::{ReferenceResolver, ResolutionContext, ResolvedReference},
 };
-use bokfell_model::{relative_url, ContentCatalog, Coords, Family, ResourceRef};
+use bokfell_model::{relative_url, ContentCatalog, Coords, Family, ResourceRef, VirtualFile};
+
+use crate::aliases::PageAlias;
 
 /// What the site knows about one rendered page, snapshotted after its
 /// deferred parse (the document itself is mutably borrowed during
@@ -80,6 +82,8 @@ pub(crate) fn plain_attribute(document: &Document, name: &str) -> Option<String>
 #[derive(Debug, Default)]
 pub struct SiteIndex {
     pages: HashMap<Coords, PageInfo>,
+    aliases: Vec<PageAlias>,
+    alias_index: HashMap<Coords, usize>,
 }
 
 impl SiteIndex {
@@ -96,6 +100,32 @@ impl SiteIndex {
     /// Looks up a page snapshot.
     pub fn get(&self, coords: &Coords) -> Option<&PageInfo> {
         self.pages.get(coords)
+    }
+
+    pub(crate) fn insert_alias(&mut self, alias: PageAlias) {
+        self.alias_index
+            .insert(alias.coords.clone(), self.aliases.len());
+        self.aliases.push(alias);
+    }
+
+    pub(crate) fn alias(&self, coords: &Coords) -> Option<&PageAlias> {
+        self.alias_index.get(coords).map(|&i| &self.aliases[i])
+    }
+
+    pub(crate) fn into_aliases(self) -> Vec<PageAlias> {
+        self.aliases
+    }
+
+    /// Resolves a reference to a cataloged file, through a page alias if
+    /// need be.
+    pub(crate) fn resolve<'a>(
+        &self,
+        catalog: &'a ContentCatalog,
+        reference: &ResourceRef,
+        from: &Coords,
+    ) -> Option<&'a VirtualFile> {
+        let coords = catalog.resolve_coords(reference, from, Family::Page);
+        catalog.get(self.alias(&coords).map_or(&coords, |alias| &alias.target))
     }
 }
 
@@ -164,7 +194,7 @@ impl<'a> PageResolver<'a> {
         };
 
         let reference = ResourceRef::parse(path_part)?;
-        let file = self.catalog.resolve(&reference, &self.from, Family::Page)?;
+        let file = self.site.resolve(self.catalog, &reference, &self.from)?;
         let target_url = file.url.as_deref()?;
         let target_info = self.site.get(&file.coords);
 

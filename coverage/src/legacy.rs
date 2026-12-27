@@ -58,7 +58,7 @@ pub type LineCoverage = BTreeMap<u32, LineStatus>;
 /// Site-wide per-line coverage data, keyed by the source paths the
 /// producing tool used (repository-root-relative, e.g.
 /// `docs/modules/ROOT/pages/x.adoc`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct CoverageData {
     files: HashMap<String, LineCoverage>,
 }

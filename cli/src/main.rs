@@ -20,10 +20,12 @@ use anyhow::{bail, Context};
 use bokfell_aggregate::{worktree_origin, Aggregator, GitSource};
 use bokfell_coverage::{CoverageData, CoverageDatabase, CoverageScope, PageCoverage, StateCounts};
 use bokfell_model::{
-    relative_url, ContentCatalog, ContentRoot, Coords, Family, NavTree, Playbook, ResourceRef,
-    SiteUrl,
+    relative_url, Component, ContentCatalog, ContentRoot, Coords, Family, NavTree, Playbook,
+    ResourceRef, SiteUrl,
 };
-use bokfell_render::{DiffBase, PageBlockChange, PageDiff, Pipeline, RenderedPage, NOT_FOUND_URL};
+use bokfell_render::{
+    DiffBase, PageBlockChange, PageDiff, Pipeline, RenderedPage, RenderedSite, NOT_FOUND_URL,
+};
 use bokfell_theme::{
     coverage_level, escape_html, CoverageView, DiffView, PageContext, Theme, VersionLink,
 };
@@ -305,10 +307,12 @@ fn load_site(playbook_path: &Path, fetch: bool) -> anyhow::Result<LoadedSite> {
                 branches: source.branches.clone(),
                 tags: source.tags.clone(),
                 start_path: source.start_path.clone(),
+                start_paths: source.start_paths.clone().unwrap_or_default(),
                 version_from_ref: source.version_from_ref,
             };
             let collected = aggregator.collect(&git_source)?;
             for root in collected {
+                let start_path = root.origin.start_path.clone();
                 let key = catalog
                     .scan_root(ContentRoot {
                         path: root.path.clone(),
@@ -328,7 +332,7 @@ fn load_site(playbook_path: &Path, fetch: bool) -> anyhow::Result<LoadedSite> {
                 roots.push(LoadedRoot {
                     component: key,
                     root: root.path,
-                    git: Some((url.clone(), source.start_path.clone())),
+                    git: Some((url.clone(), start_path)),
                 });
             }
         }
@@ -340,11 +344,24 @@ fn load_site(playbook_path: &Path, fetch: bool) -> anyhow::Result<LoadedSite> {
             for file in &source.coverage {
                 data.load(&playbook.resolve_path(file))?;
             }
-            coverage_scopes.push(CoverageScope {
-                data,
-                prefix: source.effective_coverage_prefix(),
-                components: contributed,
-            });
+            if source.start_paths.is_some() && source.coverage_prefix.is_none() {
+                // Each root has a prefix of its own.
+                let first = roots.len() - contributed.len();
+                for root in &roots[first..] {
+                    let (_, start_path) = root.git.as_ref().expect("start paths are git-only");
+                    coverage_scopes.push(CoverageScope {
+                        data: data.clone(),
+                        prefix: start_path.clone(),
+                        components: vec![root.component.clone()],
+                    });
+                }
+            } else {
+                coverage_scopes.push(CoverageScope {
+                    data,
+                    prefix: source.effective_coverage_prefix(),
+                    components: contributed,
+                });
+            }
         }
     }
     if catalog.components().is_empty() {
@@ -464,7 +481,7 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
         .map(|((name, version), tree)| ((name.as_str(), version.as_deref()), tree))
         .collect();
     let empty_nav = NavTree::default();
-    let start_url = start_page_url(playbook, pipeline.catalog(), &rendered.pages)?;
+    let start_url = start_page_url(playbook, pipeline.catalog(), &rendered)?;
     let link_template = playbook.coverage.link_template.as_deref();
 
     let site_url = playbook.site.url.as_ref();
@@ -495,7 +512,11 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
 
     let mut files: SiteFiles = Vec::new();
 
-    for warning in &rendered.nav_warnings {
+    for warning in rendered
+        .start_page_warnings
+        .iter()
+        .chain(&rendered.nav_warnings)
+    {
         log.warn(warning);
     }
     for page in &rendered.pages {
@@ -511,26 +532,44 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             .copied()
             .unwrap_or(&empty_nav);
 
+        // This page in another version of its component, which may have it
+        // under a new name and keep the old one as an alias.
+        let page_in = |component: &Component| {
+            rendered
+                .page(&Coords {
+                    version: component.desc.version.clone(),
+                    ..page.coords.clone()
+                })
+                .filter(|p| {
+                    p.coords.component == component.desc.name
+                        && p.coords.version == component.desc.version
+                })
+        };
+
         // The page-version selector: this page across the component's
         // versions, highest first.
         let versions: Vec<VersionLink> = pipeline
             .catalog()
-            .versions_of_resource(&page.coords)
+            .versions_of(&page.coords.component)
             .into_iter()
-            .map(|(component, file)| VersionLink {
+            .map(|component| VersionLink {
                 label: component.display_version(),
-                url: file.and_then(|f| f.url.clone()),
+                url: page_in(component).map(|p| p.url.clone()),
                 current: component.desc.version == page.coords.version,
             })
             .collect();
 
-        // An authored 404 page is served at any URL, and has none to index.
+        // Search engines should index the newest version of the page that is
+        // not a prerelease (Antora's rule). An authored 404 page is served at
+        // any URL, and has none to index.
         let not_found = page.url == NOT_FOUND_URL;
         let canonical_url = pipeline
             .catalog()
-            .canonical_url(&page.coords)
-            .filter(|_| !not_found)
-            .and_then(absolute_url);
+            .versions_of(&page.coords.component)
+            .into_iter()
+            .filter(|component| !not_found && !component.is_prerelease())
+            .find_map(page_in)
+            .and_then(|p| absolute_url(&p.url));
 
         let html = theme.compose_page(&PageContext {
             site_title,
@@ -644,11 +683,29 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
     // Theme assets, and the redirect from the site root unless a page of
     // the ROOT component publishes there.
     files.extend(theme.assets());
+    let redirect = |from: &str, to: &str| {
+        let html = Theme::redirect_page(&relative_url(from, to), absolute_url(to).as_deref());
+        (from.to_string(), html.into_bytes())
+    };
     if !publishes(ROOT_INDEX_URL) {
-        files.push((
-            ROOT_INDEX_URL.to_string(),
-            Theme::redirect_page(&start_url, absolute_url(&start_url).as_deref()).into_bytes(),
-        ));
+        files.push(redirect(ROOT_INDEX_URL, &start_url));
+    }
+
+    // Page aliases. The site root is taken care of above.
+    for alias in &rendered.aliases {
+        let target = rendered.page(&alias.target).expect("aliases lead to pages");
+        if alias.url == ROOT_INDEX_URL {
+            continue;
+        }
+        if files.iter().any(|(url, _)| *url == alias.url) {
+            log.warn(format_args!(
+                "skipping the redirect for the page alias {}: another file \
+                 publishes at {}",
+                alias.coords, alias.url
+            ));
+            continue;
+        }
+        files.push(redirect(&alias.url, &target.url));
     }
 
     // The edit API's allowlist: every source file a rendered block
@@ -931,7 +988,7 @@ fn editor_command(flag: Option<&str>) -> Option<bokfell_serve::EditorCommand> {
 fn start_page_url(
     playbook: &Playbook,
     catalog: &ContentCatalog,
-    pages: &[bokfell_render::RenderedPage],
+    site: &RenderedSite,
 ) -> anyhow::Result<String> {
     if let Some(spec) = &playbook.site.start_page {
         let reference = ResourceRef::parse(spec)
@@ -948,14 +1005,18 @@ fn start_page_url(
             path: String::new(),
         };
 
-        let file = catalog
-            .resolve(&reference, &from, Family::Page)
+        let page = site
+            .page(&catalog.resolve_coords(&reference, &from, Family::Page))
             .with_context(|| format!("site.start_page {spec:?} does not match any page"))?;
-        return file.url.clone().context("start page has no published URL");
+        return Ok(page.url.clone());
     }
 
-    pages
-        .first()
+    // The ROOT component's start page, when it has one, is the site's.
+    let root_alias = site.aliases.iter().find(|a| a.url == ROOT_INDEX_URL);
+    root_alias
+        .and_then(|alias| site.page(&alias.target))
+        .or_else(|| site.pages.iter().find(|p| p.url == ROOT_INDEX_URL))
+        .or_else(|| site.pages.first())
         .map(|p| p.url.clone())
         .context("site has no pages")
 }
@@ -1227,6 +1288,7 @@ fn base_catalog(
                 branches: Vec::new(),
                 tags: Vec::new(),
                 start_path,
+                start_paths: Vec::new(),
                 version_from_ref: false,
             }
         } else {
@@ -1237,6 +1299,7 @@ fn base_catalog(
                 branches: Vec::new(),
                 tags: Vec::new(),
                 start_path: source.start_path.clone(),
+                start_paths: source.start_paths.clone().unwrap_or_default(),
                 version_from_ref: false,
             }
         };
@@ -1838,6 +1901,181 @@ mod tests {
         let html = page("sources: [{path: repo/docs}]", "plain");
         assert_eq!(edit_link(&html), None);
 
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn aliases_and_start_pages_redirect_and_resolve() {
+        let base = std::env::temp_dir().join(format!("bokfell-aliases-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        let page = |dir: &str, path: &str, text: &str| {
+            write(&base.join(dir).join("modules").join(path), text);
+        };
+        let playbook = base.join("bokfell.yml");
+        let write_playbook = |start_page: &str| {
+            write(
+                &playbook,
+                &format!(
+                    "site: {{title: T, url: 'https://ex.org'{start_page}}}\n\
+                     content: {{sources: [{{path: a}}, {{path: b}}, {{path: r}}]}}\n"
+                ),
+            );
+        };
+
+        // Version 2.0 renamed a page, and starts at one that isn't its index.
+        write(&base.join("a/antora.yml"), "name: demo\nversion: '1.0'\n");
+        page("a", "ROOT/pages/index.adoc", "= Home\n");
+        page("a", "ROOT/pages/old.adoc", "= Old\n");
+        write(
+            &base.join("b/antora.yml"),
+            "name: demo\nversion: '2.0'\nstart_page: guide:start.adoc\n\
+             nav: [modules/ROOT/nav.adoc]\n",
+        );
+        page(
+            "b",
+            "ROOT/nav.adoc",
+            "* xref:old.adoc[]\n* xref:index.adoc[]\n",
+        );
+        page("b", "guide/pages/start.adoc", "= Start\n");
+        page(
+            "b",
+            "ROOT/pages/sub/new.adoc",
+            "= New\n:page-aliases: old.adoc, , ./near, 1.0@back.adoc, gone::x.adoc,\\\n\
+             image$x.png, dir/, _hidden.adoc\n\n\
+             xref:old.adoc[] xref:near.adoc[] xref:index.adoc[] xref:sub/near.adoc#f[Near]\n",
+        );
+        write(
+            &base.join("r/antora.yml"),
+            "name: ROOT\nversion: ~\nstart_page: hello.adoc\n",
+        );
+        page(
+            "r",
+            "ROOT/pages/hello.adoc",
+            "= Hello\n\nxref:demo::index.adoc[]\n",
+        );
+
+        write_playbook("");
+        let site = compose(&playbook, &ComposeOptions::default());
+        for (alias, href, target) in [
+            ("demo/2.0/old.html", "sub/new.html", "demo/2.0/sub/new.html"),
+            (
+                "demo/2.0/sub/near.html",
+                "new.html",
+                "demo/2.0/sub/new.html",
+            ),
+            (
+                "demo/1.0/back.html",
+                "../2.0/sub/new.html",
+                "demo/2.0/sub/new.html",
+            ),
+            (
+                "gone/x.html",
+                "../demo/2.0/sub/new.html",
+                "demo/2.0/sub/new.html",
+            ),
+            (
+                "demo/2.0/index.html",
+                "guide/start.html",
+                "demo/2.0/guide/start.html",
+            ),
+            ("index.html", "hello.html", "hello.html"),
+        ] {
+            let html = &site[alias];
+            assert!(
+                html.contains(&format!("content=\"0; url={href}\"")),
+                "{html}"
+            );
+            assert!(
+                html.contains(&format!(
+                    "rel=\"canonical\" href=\"https://ex.org/{target}\""
+                )),
+                "{html}"
+            );
+        }
+        assert!(site["sitemap-demo.xml"].contains("sub/new.html"));
+        assert!(!site["sitemap-demo.xml"].contains("near.html"));
+        assert!(site["404.html"].contains("<a href=\"/hello.html\">start page</a>"));
+
+        // References resolve to the page itself, in text and navigation.
+        let new = &site["demo/2.0/sub/new.html"];
+        assert!(new.contains("<a href=\"new.html\">New</a>"), "{new}");
+        assert!(
+            new.contains("<a href=\"../guide/start.html\">Start</a>"),
+            "{new}"
+        );
+        assert!(new.contains("<a href=\"new.html#f\">Near</a>"), "{new}");
+        assert!(
+            new.contains("<a href=\"new.html\" class=\"current\">New</a>"),
+            "{new}"
+        );
+        assert!(site["hello.html"].contains("<a href=\"demo/2.0/guide/start.html\">Start</a>"));
+
+        // The old version's page knows its successor, by way of the alias.
+        let old = &site["demo/1.0/old.html"];
+        assert!(old.contains("rel=\"canonical\" href=\"https://ex.org/demo/2.0/sub/new.html\""));
+        assert!(
+            old.contains("<a href=\"../2.0/sub/new.html\">2.0</a>"),
+            "{old}"
+        );
+
+        // The site's own start page wins the site root, through an alias too.
+        write_playbook(", start_page: 'demo::index.adoc'");
+        let site = compose(&playbook, &ComposeOptions::default());
+        assert!(site["index.html"].contains("url=demo/2.0/guide/start.html"));
+
+        // An alias can't be a page, or be claimed twice.
+        for (aliases, taken_by) in [
+            ("sub/new.adoc", "2.0@demo:ROOT:page$sub/new.adoc"),
+            ("old.adoc", "2.0@demo:ROOT:page$sub/new.adoc"),
+            ("index.adoc", "2.0@demo:guide:page$start.adoc"),
+        ] {
+            page(
+                "b",
+                "ROOT/pages/z.adoc",
+                &format!("= Z\n:page-aliases: {aliases}\n"),
+            );
+            let error = compose_site(&playbook, &ComposeOptions::default()).unwrap_err();
+            let error = format!("{error:#}");
+            assert!(
+                error.contains(&format!("already leads to {taken_by}")),
+                "{error}"
+            );
+        }
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// Problems with aliases and start pages that only lose a redirect are
+    /// warnings.
+    #[test]
+    fn reports_unusable_aliases_and_start_pages() {
+        let base = std::env::temp_dir().join(format!("bokfell-bad-alias-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        write(
+            &base.join("antora.yml"),
+            "name: demo\nversion: ~\nstart_page: nope.adoc\n",
+        );
+        write(
+            &base.join("modules/ROOT/pages/a.adoc"),
+            "= A\n:page-aliases: image$x.png, dir/, _hidden.adoc, b\n",
+        );
+        let mut catalog = ContentCatalog::new();
+        catalog.scan_source(&base).unwrap();
+        let site = Pipeline::new(catalog, Vec::new()).render_site().unwrap();
+        assert_eq!(
+            site.start_page_warnings,
+            ["~@demo: start page not found: nope.adoc"]
+        );
+        assert_eq!(
+            site.pages[0].warnings,
+            [
+                "invalid page alias: image$x.png",
+                "invalid page alias: dir/",
+                "invalid page alias: _hidden.adoc",
+            ]
+        );
+        assert_eq!(site.aliases.len(), 1);
+        assert_eq!(site.aliases[0].url, "demo/b.html");
         std::fs::remove_dir_all(&base).ok();
     }
 }

@@ -9,7 +9,12 @@ at all.
 - **The content layout**: `antora.yml` at each content root and the
   `modules/<module>/{pages,partials,images,attachments,examples}` tree.
   Bokfell reads `name`, `title`, `version` (`~` for versionless),
-  `display_version`, `prerelease`, `nav`, and `asciidoc.attributes`.
+  `display_version`, `prerelease`, `nav`, `start_page`, and
+  `asciidoc.attributes`. A `start_page` other than the index page gets a
+  redirect from the index URL, unless an index page exists.
+- **Page aliases**: each ID in a page's `page-aliases` attribute gets a
+  redirect page, and references to it resolve to the page. As in Antora,
+  an alias that is a page or is claimed twice fails the build.
 - **Distributed component versions**: several content sources whose
   `antora.yml` files share a `name` and `version` build one component
   version. Where the descriptors disagree, the later source's key wins.
@@ -76,7 +81,12 @@ them: by default, pages from GitHub, GitLab, Bitbucket, and Pagure get an
 current branch. Antora's default UI links to the local file instead unless
 the `CI` variable is set; in Bokfell, `bokfell serve` opens local files.
 
-Local directories use `- path: ../repo/docs` instead of `url`. Branch and
+A source can list several content roots with `start_paths` in place of
+`start_path`, with Antora's patterns: `[docs, 'crates/*', '!crates/x']` or
+`'{docs,guide}'`.
+
+Local directories use `- path: ../repo/docs` instead of `url`, one source
+per content root. Branch and
 tag patterns support `*` globs, `!` negation, and `HEAD`.
 
 ## Failing the build on warnings
@@ -117,9 +127,9 @@ it exits non-zero. Two things differ:
   JavaScript runtime; renderer features come from `asciidoc-html5`).
 - **UI bundles**: theming is a directory of file overrides
   (see [THEMING.md](THEMING.md)), not a zipped UI project.
-- Per-component `start_page`, multiple `start_paths` on one
-  source, git credential configuration, and redirects (on the roadmap —
-  `PLAN.md` §10).
+- Git credential configuration (on the roadmap — `PLAN.md` §10).
+- `urls.redirect_facility`: redirects are always HTML pages, Antora's
+  default (`static`).
 - `site.robots`: add a `robots.txt` to the published site yourself.
 - Resource IDs in **image targets** (`image::module:name.png[]`): only
   paths within the page's own module resolve. The build warns about

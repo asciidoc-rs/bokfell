@@ -70,6 +70,17 @@ pub enum AggregateError {
         start_path: String,
     },
 
+    /// No directory in a matched ref matches the start path patterns.
+    #[error("no start path in {url} ref {refname} matches {patterns:?}")]
+    NoMatchingStartPath {
+        /// The source URL.
+        url: String,
+        /// The matched ref.
+        refname: String,
+        /// The configured patterns.
+        patterns: Vec<String>,
+    },
+
     /// Exporting a tree to the cache failed.
     #[error("cannot export {url} ref {refname}: {message}")]
     Export {
@@ -97,6 +108,10 @@ pub struct GitSource {
     /// Path of the content root (the directory holding `antora.yml`)
     /// within the repository. Empty = repository root.
     pub start_path: String,
+    /// Patterns for several content roots, in place of `start_path` when
+    /// not empty: `*` matches within a path segment, `{a,b}` stands for
+    /// either, and a leading `!` drops earlier matches.
+    pub start_paths: Vec<String>,
     /// Derive each matched ref's component version from the ref name
     /// (`asciidoc-html5-v0.2.1` → `0.2.1`, `main` → `main`) instead of the
     /// version in `antora.yml`.
@@ -205,25 +220,32 @@ impl Aggregator {
 
         let mut roots = Vec::new();
         for (refname, reftype, commit_id) in matched {
-            let path = self.export_ref(&repo, source, &refname, commit_id)?;
-            let version_override = source
-                .version_from_ref
-                .then(|| version_from_refname(&refname));
-            let commit = commit_id.to_string();
-            roots.push(CollectedRoot {
-                path,
-                version_override,
-                origin: Origin {
-                    url: url.clone(),
+            let start_paths = if source.start_paths.is_empty() {
+                vec![source.start_path.clone()]
+            } else {
+                self.expand_start_paths(&repo, source, &refname, commit_id)?
+            };
+            for start_path in start_paths {
+                let path = self.export_ref(&repo, source, &start_path, &refname, commit_id)?;
+                let version_override = source
+                    .version_from_ref
+                    .then(|| version_from_refname(&refname));
+                let commit = commit_id.to_string();
+                roots.push(CollectedRoot {
+                    path,
+                    version_override,
+                    origin: Origin {
+                        url: url.clone(),
+                        refname: refname.clone(),
+                        reftype,
+                        refhash: Some(commit.clone()),
+                        start_path: start_path.trim_matches('/').to_string(),
+                        worktree: None,
+                    },
                     refname: refname.clone(),
-                    reftype,
-                    refhash: Some(commit.clone()),
-                    start_path: source.start_path.trim_matches('/').to_string(),
-                    worktree: None,
-                },
-                refname,
-                commit,
-            });
+                    commit,
+                });
+            }
         }
         Ok(roots)
     }
@@ -259,12 +281,69 @@ impl Aggregator {
         Ok(repo)
     }
 
+    /// The directories of the ref's tree that match the source's start path
+    /// patterns, each once, in pattern order.
+    fn expand_start_paths(
+        &self,
+        repo: &gix::Repository,
+        source: &GitSource,
+        refname: &str,
+        commit_id: gix::ObjectId,
+    ) -> Result<Vec<String>, AggregateError> {
+        let as_error = |message: String| AggregateError::Refs {
+            url: source.url.clone(),
+            message,
+        };
+        let mut paths: Vec<String> = Vec::new();
+        for pattern in source.start_paths.iter().flat_map(|p| expand_braces(p)) {
+            let (negated, pattern) = match pattern.strip_prefix('!') {
+                Some(rest) => (true, rest),
+                None => (false, pattern.as_str()),
+            };
+            let segments: Vec<&str> = pattern
+                .split('/')
+                .filter(|s| !s.is_empty() && *s != ".")
+                .collect();
+            if negated {
+                paths.retain(|path| !segments_match(&segments, path));
+                continue;
+            }
+
+            let found = if pattern.contains('*') {
+                let tree = repo
+                    .find_commit(commit_id)
+                    .map_err(|e| as_error(e.to_string()))?
+                    .tree()
+                    .map_err(|e| as_error(e.to_string()))?;
+                let mut found = Vec::new();
+                matching_dirs(&tree, "", &segments, &mut found).map_err(as_error)?;
+                found
+            } else {
+                vec![segments.join("/")]
+            };
+            for path in found {
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+        }
+        if paths.is_empty() {
+            return Err(AggregateError::NoMatchingStartPath {
+                url: source.url.clone(),
+                refname: refname.to_string(),
+                patterns: source.start_paths.clone(),
+            });
+        }
+        Ok(paths)
+    }
+
     /// Exports `start_path` of the ref's tree into the cache, keyed by
     /// commit id so unchanged refs are reused as-is.
     fn export_ref(
         &self,
         repo: &gix::Repository,
         source: &GitSource,
+        start_path: &str,
         refname: &str,
         commit_id: gix::ObjectId,
     ) -> Result<PathBuf, AggregateError> {
@@ -283,8 +362,8 @@ impl Aggregator {
             .join(commit_id.to_string())
             .join(format!(
                 "{}-{:08x}",
-                sanitize(&source.start_path),
-                fnv1a64(source.start_path.as_bytes()) as u32
+                sanitize(start_path),
+                fnv1a64(start_path.as_bytes()) as u32
             ));
         let marker = dest.join(".bokfell-export-complete");
         if marker.is_file() {
@@ -299,14 +378,14 @@ impl Aggregator {
         let mut tree = commit.tree().map_err(|e| as_error(e.to_string()))?;
 
         // Navigate to the start path within the tree.
-        if !source.start_path.is_empty() {
+        if !start_path.is_empty() {
             let entry = tree
-                .lookup_entry_by_path(&source.start_path)
+                .lookup_entry_by_path(start_path)
                 .map_err(|e| as_error(e.to_string()))?
                 .ok_or_else(|| AggregateError::StartPathMissing {
                     url: source.url.clone(),
                     refname: refname.to_string(),
-                    start_path: source.start_path.clone(),
+                    start_path: start_path.to_string(),
                 })?;
             tree = entry
                 .object()
@@ -629,6 +708,72 @@ fn fetch_repo(repo: &gix::Repository) -> Result<(), String> {
     Ok(())
 }
 
+/// Expands each `{a,b}` in a start path pattern. As in Antora, braces
+/// around a single alternative are literal.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let mut from = 0;
+    while let Some(open) = pattern[from..].find('{').map(|i| from + i) {
+        let Some(close) = pattern[open..].find('}').map(|i| open + i) else {
+            break;
+        };
+        let alternatives = &pattern[open + 1..close];
+        if alternatives.contains(',') {
+            let (before, after) = (&pattern[..open], &pattern[close + 1..]);
+            return alternatives
+                .split(',')
+                .flat_map(|choice| expand_braces(&format!("{before}{}{after}", choice.trim())))
+                .collect();
+        }
+        from = close + 1;
+    }
+    vec![pattern.to_string()]
+}
+
+/// Whether a `/`-separated path matches a pattern segment by segment.
+fn segments_match(pattern: &[&str], path: &str) -> bool {
+    let path: Vec<&str> = path.split('/').collect();
+    pattern.len() == path.len()
+        && pattern
+            .iter()
+            .zip(path)
+            .all(|(p, name)| glob_match(p, name))
+}
+
+/// Collects the directories under `tree` that match a pattern. A `*` does
+/// not match a hidden one.
+fn matching_dirs(
+    tree: &gix::Tree<'_>,
+    parent: &str,
+    pattern: &[&str],
+    found: &mut Vec<String>,
+) -> Result<(), String> {
+    let Some((segment, rest)) = pattern.split_first() else {
+        return Ok(());
+    };
+    for entry in tree.iter() {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.filename().to_string();
+        if !entry.mode().is_tree()
+            || !glob_match(segment, &name)
+            || (name.starts_with('.') && !segment.starts_with('.'))
+        {
+            continue;
+        }
+        let path = format!("{parent}{name}");
+        if rest.is_empty() {
+            found.push(path);
+        } else {
+            let subtree = entry
+                .object()
+                .map_err(|e| e.to_string())?
+                .try_into_tree()
+                .map_err(|e| e.to_string())?;
+            matching_dirs(&subtree, &format!("{path}/"), rest, found)?;
+        }
+    }
+    Ok(())
+}
+
 /// Recursively writes a tree's blobs under `dest`.
 fn export_tree(tree: &gix::Tree<'_>, dest: &Path) -> Result<(), String> {
     for entry in tree.iter() {
@@ -758,6 +903,19 @@ mod tests {
         assert!(!matches_patterns("v1.2", &patterns(&["v*", "!v1.*"])));
         assert!(matches_patterns("v2.0", &patterns(&["v*", "!v1.*"])));
         assert!(!matches_patterns("main", &patterns(&["v*"])));
+    }
+
+    #[test]
+    fn start_path_patterns() {
+        assert_eq!(expand_braces("docs"), ["docs"]);
+        assert_eq!(
+            expand_braces("{a}/{b, c}/{d,}"),
+            ["{a}/b/d", "{a}/b/", "{a}/c/d", "{a}/c/"]
+        );
+        assert_eq!(expand_braces("a{b,c"), ["a{b,c"]);
+        assert!(segments_match(&["a", "*"], "a/b"));
+        assert!(!segments_match(&["a", "*"], "a/b/c"));
+        assert!(!segments_match(&["*"], "a/b"));
     }
 
     #[test]
