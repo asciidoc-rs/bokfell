@@ -393,8 +393,8 @@ impl Pipeline {
 
     /// Warns, once per target, about each image that will not show: one the
     /// catalog does not hold, or one that can only be reached through the
-    /// catalog (`module:pic.png`, `./pic.png`), because `asciidoc-html5`
-    /// joins every target to `imagesdir`
+    /// catalog (`module:pic.png`, `./pic.png`, `../pic.png`), because
+    /// `asciidoc-html5` joins every target to `imagesdir`
     /// (<https://github.com/asciidoc-rs/asciidoc-html5/issues/496>).
     fn check_images(
         &self,
@@ -413,7 +413,10 @@ impl Pipeline {
                 .is_some_and(|file| file.url.is_some());
             if !published {
                 warnings.push(format!("image not found: {target}"));
-            } else if target.contains([':', '@', '$']) || target.starts_with("./") {
+            } else if target.contains([':', '@', '$'])
+                || target.starts_with("./")
+                || climbs_above_start(target)
+            {
                 warnings.push(format!(
                     "image resource IDs are not supported yet: {target}"
                 ));
@@ -762,6 +765,20 @@ impl Pipeline {
     }
 }
 
+/// Whether a relative path's `..` segments lead out of the directory it
+/// starts in.
+fn climbs_above_start(path: &str) -> bool {
+    let mut depth = 0i32;
+    path.split('/').any(|segment| {
+        match segment {
+            ".." => depth -= 1,
+            "" | "." => {}
+            _ => depth += 1,
+        }
+        depth < 0
+    })
+}
+
 /// The `imagesdir` or `attachmentsdir` seed for a page: the relative path
 /// from the page's URL to its module's published `segment` directory.
 fn resource_dir_for(page_url: &str, coords: &Coords, segment: &str) -> Option<String> {
@@ -788,6 +805,16 @@ mod tests {
             module: module.to_string(),
             family: Family::Page,
             path: path.to_string(),
+        }
+    }
+
+    #[test]
+    fn paths_climbing_above_their_start() {
+        for path in ["../a.png", "a/../../b.png", "./../a.png"] {
+            assert!(climbs_above_start(path), "{path}");
+        }
+        for path in ["a.png", "a/../b.png", "a/b/../../c.png", "./a.png"] {
+            assert!(!climbs_above_start(path), "{path}");
         }
     }
 

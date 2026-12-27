@@ -204,7 +204,7 @@ fn resolves_antora_links_and_attributes() {
              <<part>> <<#part>> xref:sub/page.adoc#part[self] xref:./../sub/page.adoc[up]\n\n\
              xref:_private.adoc[private] xref:q.adoc[]\n\n\
              image::here.png[]\n\nimage:nope.png[] image:other:nope.png[]\n\n\
-             image::ROOT:here.png[]\n\nimage::https://example.org/a.png[]\n\n\
+             image::ROOT:here.png[]\n\nimage::../here.png[]\n\nimage::https://example.org/a.png[]\n\n\
              [#part]\n== Part\n\nText.\n",
         );
         write(
@@ -255,6 +255,7 @@ fn resolves_antora_links_and_attributes() {
             "image not found: nope.png",
             "image not found: other:nope.png",
             "image resource IDs are not supported yet: ROOT:here.png",
+            "image resource IDs are not supported yet: ../here.png",
             "unresolved reference: missing.adoc",
             "unresolved reference: other:page.adoc#x",
             "unresolved reference: _private.adoc",
