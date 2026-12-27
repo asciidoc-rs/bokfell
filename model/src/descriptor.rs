@@ -1,6 +1,6 @@
 //! The component version descriptor (`antora.yml`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
@@ -71,6 +71,11 @@ pub struct ComponentDescriptor {
     /// Component-scoped AsciiDoc configuration.
     #[serde(default)]
     pub asciidoc: AsciiDocConfig,
+
+    /// The top-level keys the file states, so that merging can tell an
+    /// absent key from a defaulted one.
+    #[serde(skip)]
+    stated: BTreeSet<String>,
 }
 
 /// The `asciidoc` block of a descriptor or playbook: attributes seeded into
@@ -102,10 +107,56 @@ impl ComponentDescriptor {
             source,
         })?;
 
-        serde_norway::from_str(&text).map_err(|source| DescriptorError::Invalid {
+        Self::parse(&text).map_err(|source| DescriptorError::Invalid {
             path: path.display().to_string(),
             source,
         })
+    }
+
+    fn parse(text: &str) -> Result<Self, serde_norway::Error> {
+        let mut desc: Self = serde_norway::from_str(text)?;
+        let keys: BTreeMap<String, serde_norway::Value> = serde_norway::from_str(text)?;
+        desc.stated = keys.into_keys().collect();
+        Ok(desc)
+    }
+
+    /// Merges the descriptor of another source of the same component
+    /// version over this one: each top-level key `later` states replaces
+    /// this descriptor's (Antora's rule for distributed component versions).
+    pub(crate) fn override_with(&mut self, later: Self) {
+        // Destructured in full, so that a new key can't be left out. Both
+        // descriptors have the same name and version.
+        let Self {
+            name: _,
+            version: _,
+            title,
+            display_version,
+            prerelease,
+            nav,
+            start_page,
+            asciidoc,
+            stated,
+        } = later;
+        let states = |key: &str| stated.contains(key);
+        if states("title") {
+            self.title = title;
+        }
+        if states("display_version") {
+            self.display_version = display_version;
+        }
+        if states("prerelease") {
+            self.prerelease = prerelease;
+        }
+        if states("nav") {
+            self.nav = nav;
+        }
+        if states("start_page") {
+            self.start_page = start_page;
+        }
+        if states("asciidoc") {
+            self.asciidoc = asciidoc;
+        }
+        self.stated.extend(stated);
     }
 
     /// The display title (explicit `title`, else the component name).
@@ -146,6 +197,36 @@ mod tests {
         assert_eq!(d.title(), "html5");
         assert_eq!(d.start_page(), "ROOT:index.adoc");
         assert!(d.nav.is_empty());
+    }
+
+    #[test]
+    fn later_descriptor_overrides_only_stated_keys() {
+        let mut desc = ComponentDescriptor::parse(
+            "{name: a, title: A, display_version: One, prerelease: true, \
+             nav: [x.adoc], start_page: s.adoc, asciidoc: {attributes: {k: v}}}",
+        )
+        .unwrap();
+        desc.override_with(ComponentDescriptor::parse("name: a").unwrap());
+        assert_eq!(desc.title(), "A");
+        assert_eq!(desc.display_version.as_deref(), Some("One"));
+        assert!(desc.prerelease.is_some());
+        assert_eq!(desc.nav, ["x.adoc"]);
+        assert_eq!(desc.start_page(), "s.adoc");
+        assert_eq!(desc.asciidoc.attributes.len(), 1);
+
+        desc.override_with(
+            ComponentDescriptor::parse(
+                "{name: a, title: ~, display_version: Two, prerelease: ~, nav: [], \
+                 start_page: ~, asciidoc: {}}",
+            )
+            .unwrap(),
+        );
+        assert_eq!(desc.title(), "a");
+        assert_eq!(desc.display_version.as_deref(), Some("Two"));
+        assert!(desc.prerelease.is_none());
+        assert!(desc.nav.is_empty());
+        assert_eq!(desc.start_page(), "ROOT:index.adoc");
+        assert!(desc.asciidoc.attributes.is_empty());
     }
 
     #[test]

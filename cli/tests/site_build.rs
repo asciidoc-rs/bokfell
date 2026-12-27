@@ -171,6 +171,45 @@ fn builds_a_cross_referenced_site() {
 }
 
 #[test]
+fn assembles_a_component_version_from_two_sources() {
+    let first = fixture_root("distributed-a");
+    let second = std::env::temp_dir().join(format!("bokfell-e2e-dist-b-{}", std::process::id()));
+    write(&second.join("antora.yml"), "name: demo\nversion: ~\n");
+    write(
+        &second.join("modules/extra/pages/more.adoc"),
+        "= More\n\nSee xref:ROOT:index.adoc[].\n\ninclude::page$_shared.adoc[]\n",
+    );
+    write(
+        &second.join("modules/extra/pages/_shared.adoc"),
+        "From a private page.\n",
+    );
+
+    let mut catalog = ContentCatalog::new();
+    catalog.scan_source(&first).unwrap();
+    catalog.scan_source(&second).unwrap();
+    let site = Pipeline::new(catalog, Vec::new()).render_site().unwrap();
+
+    // One component version, so one navigation tree; the private page is
+    // included but not published.
+    assert_eq!(site.navs.len(), 1);
+    assert_eq!(site.navs[0].1.items.len(), 2);
+    assert_eq!(site.pages.len(), 3);
+    let more = site
+        .pages
+        .iter()
+        .find(|p| p.url == "demo/extra/more.html")
+        .expect("page of the second source rendered");
+    assert!(more.warnings.is_empty(), "{:?}", more.warnings);
+    assert!(more
+        .contents
+        .contains("<a href=\"../index.html\">Demo Home</a>"));
+    assert!(more.contents.contains("From a private page."));
+
+    std::fs::remove_dir_all(&first).ok();
+    std::fs::remove_dir_all(&second).ok();
+}
+
+#[test]
 fn reports_problems_but_not_low_severity_diagnostics() {
     let root = fixture_root("warnings");
 

@@ -240,8 +240,7 @@ impl Pipeline {
         locate: impl Fn(&VirtualFile) -> Option<(String, usize)>,
     ) -> Result<Vec<MeasuredPage>, RenderError> {
         let mut measured = Vec::new();
-        let page_files: Vec<VirtualFile> = self.catalog.files_of(Family::Page).cloned().collect();
-        for file in &page_files {
+        for file in self.published_pages() {
             let Some((repo_path, scope)) = locate(file) else {
                 continue;
             };
@@ -263,12 +262,18 @@ impl Pipeline {
         &self.catalog
     }
 
+    /// The pages that become site pages: every page but the private ones.
+    fn published_pages(&self) -> impl Iterator<Item = &VirtualFile> {
+        self.catalog
+            .files_of(Family::Page)
+            .filter(|f| f.url.is_some())
+    }
+
     /// Renders every page and builds every component's navigation tree.
     pub fn render_site(&self) -> Result<RenderedSite, RenderError> {
         // Phase 1: deferred parse of every page.
         let mut parsed: Vec<ParsedPage> = Vec::new();
-        let page_files: Vec<VirtualFile> = self.catalog.files_of(Family::Page).cloned().collect();
-        for file in &page_files {
+        for file in self.published_pages() {
             parsed.push(self.parse_page(file)?);
         }
 
@@ -344,7 +349,7 @@ impl Pipeline {
         let url = file
             .url
             .clone()
-            .expect("pages are publishable and carry a URL");
+            .expect("only published pages are parsed, and they carry a URL");
 
         let source = std::fs::read_to_string(&file.src_path).map_err(|source| RenderError::Io {
             path: file.src_path.display().to_string(),
@@ -567,7 +572,8 @@ impl Pipeline {
                     .catalog
                     .files_of(Family::Page)
                     .filter(|f| {
-                        f.coords.component == page.coords.component
+                        f.url.is_some()
+                            && f.coords.component == page.coords.component
                             && f.coords.module == page.coords.module
                             && f.coords.path == page.coords.path
                     })

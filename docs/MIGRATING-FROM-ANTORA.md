@@ -10,6 +10,12 @@ at all.
   `modules/<module>/{pages,partials,images,attachments,examples}` tree.
   Bokfell reads `name`, `title`, `version` (`~` for versionless),
   `display_version`, `prerelease`, `nav`, and `asciidoc.attributes`.
+- **Distributed component versions**: several content sources whose
+  `antora.yml` files share a `name` and `version` build one component
+  version. Where the descriptors disagree, the later source's key wins.
+- **Private files**: a file whose path within its family contains a
+  segment starting with `_` can be included but is not published. Only
+  `.adoc` files under `pages/` become pages.
 - **Resource IDs**: `version@component:module:family$path` references in
   xrefs and includes (`partial$note.adoc`, `example$config.yml`,
   `image::name.png[]` through the module's images family).

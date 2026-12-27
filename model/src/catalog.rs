@@ -76,17 +76,24 @@ pub struct VirtualFile {
     /// Absolute filesystem path of the source.
     pub src_path: PathBuf,
     /// Site-root-relative output path/URL (no leading slash), for
-    /// publishable families; `None` for partials, examples, and nav files.
+    /// publishable families; `None` for partials, examples, nav files, and
+    /// private files (any path segment starting with `_`), which stay
+    /// addressable by `include::` but are never published.
     pub url: Option<String>,
 }
 
 /// One component version registered in the catalog.
+///
+/// A component version may be *distributed*: assembled from several content
+/// source roots whose descriptors name the same component and version.
 #[derive(Clone, Debug)]
 pub struct Component {
-    /// The parsed descriptor.
+    /// The parsed descriptor. For a distributed component version, each
+    /// later source's keys override the earlier ones'.
     pub desc: ComponentDescriptor,
-    /// The content source root (the directory holding `antora.yml`).
-    pub root: PathBuf,
+    /// The content source roots (directories holding an `antora.yml`), in
+    /// scan order.
+    pub roots: Vec<PathBuf>,
 }
 
 impl Component {
@@ -122,7 +129,8 @@ impl ContentCatalog {
 
     /// Scans one content source root (a directory containing `antora.yml`
     /// and `modules/`) into the catalog, returning the scanned component's
-    /// `(name, version)` key.
+    /// `(name, version)` key. Scanning a second root of the same component
+    /// version adds to it (Antora's distributed component versions).
     pub fn scan_source(&mut self, root: &Path) -> Result<(String, Option<String>), CatalogError> {
         self.scan_source_versioned(root, None)
     }
@@ -144,30 +152,68 @@ impl ContentCatalog {
             desc.version = Some(version.to_string());
         }
 
-        let component = Component {
-            desc,
-            root: root.to_path_buf(),
-        };
-
-        self.scan_modules(&component)?;
-        self.register_nav_files(&component)?;
+        // One spelling per file, so that nav entries compare with each other
+        // and with the paths a scan finds.
+        for path in &mut desc.nav {
+            *path = normalize_path(path);
+        }
 
         // The scanned component's key, so callers can associate
         // per-source data (e.g. spec coverage) with exactly the component
         // version this scan contributed.
-        let key = (component.desc.name.clone(), component.desc.version.clone());
-        self.components.push(component);
+        let key = (desc.name.clone(), desc.version.clone());
+
+        let existing = self
+            .components
+            .iter()
+            .position(|c| c.desc.name == key.0 && c.desc.version == key.1);
+        let position = match existing {
+            Some(position) => {
+                // Another source of a distributed component version. Its
+                // descriptor can change which files are navigation, so the
+                // whole component version is cataloged afresh.
+                let component = &mut self.components[position];
+                component.desc.override_with(desc);
+                component.roots.push(root.to_path_buf());
+                self.remove_files_of(&key.0, key.1.as_deref());
+                position
+            }
+            None => {
+                self.components.push(Component {
+                    desc,
+                    roots: vec![root.to_path_buf()],
+                });
+                self.components.len() - 1
+            }
+        };
+
+        let component = self.components[position].clone();
+        for root in &component.roots {
+            self.scan_modules(&component, root)?;
+        }
+        self.register_nav_files(&component)?;
         Ok(key)
     }
 
-    fn scan_modules(&mut self, component: &Component) -> Result<(), CatalogError> {
-        let modules_dir = component.root.join("modules");
+    fn remove_files_of(&mut self, name: &str, version: Option<&str>) {
+        self.files
+            .retain(|f| f.coords.component != name || f.coords.version.as_deref() != version);
+        self.index = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.coords.clone(), i))
+            .collect();
+    }
+
+    fn scan_modules(&mut self, component: &Component, root: &Path) -> Result<(), CatalogError> {
+        let modules_dir = root.join("modules");
         for module_entry in read_dir_sorted(&modules_dir)? {
             if !module_entry.is_dir() {
                 continue;
             }
             let module = file_name_string(&module_entry);
-            if module.starts_with('.') || module.starts_with('_') {
+            if module.starts_with('.') {
                 continue;
             }
 
@@ -205,13 +251,25 @@ impl ContentCatalog {
                 .collect::<Vec<_>>()
                 .join("/");
 
-            // Dotfiles are hidden from the catalog. Extension-less files
-            // are hidden except in partials/examples (Antora's rule).
+            // Antora's rules: dotfiles and editor backups are hidden from
+            // the catalog, only `.adoc` files are pages, and an image needs
+            // a file extension.
             let base = rel.rsplit('/').next().unwrap_or(&rel);
-            if base.starts_with('.') {
+            if base.starts_with('.') || base.ends_with('~') {
                 continue;
             }
-            if !base.contains('.') && !matches!(family, Family::Partial | Family::Example) {
+            if family == Family::Page && !base.ends_with(".adoc") {
+                continue;
+            }
+            if family == Family::Image && !base.contains('.') {
+                continue;
+            }
+
+            // A registered navigation file is only that, even when it is
+            // stored in a family directory.
+            let dir = family.dir_name().expect("family has dir");
+            let source_path = format!("modules/{module}/{dir}/{rel}");
+            if component.desc.nav.contains(&source_path) {
                 continue;
             }
 
@@ -228,8 +286,23 @@ impl ContentCatalog {
     }
 
     fn register_nav_files(&mut self, component: &Component) -> Result<(), CatalogError> {
-        for nav_rel in &component.desc.nav {
-            let src = component.root.join(nav_rel);
+        for (i, nav_rel) in component.desc.nav.iter().enumerate() {
+            if component.desc.nav[..i].contains(nav_rel) {
+                continue;
+            }
+
+            // Any root of a distributed component version may hold the
+            // file, but only one of them. A missing file is registered all
+            // the same, so that reading it reports the problem.
+            let mut found = component
+                .roots
+                .iter()
+                .map(|root| root.join(nav_rel))
+                .filter(|path| path.is_file());
+            let src = found
+                .next()
+                .unwrap_or_else(|| component.roots[0].join(nav_rel));
+            let conflict = found.next().is_some();
 
             // Derive the nav file's module from its standard location
             // (`modules/<module>/nav.adoc`); fall back to ROOT.
@@ -249,6 +322,9 @@ impl ContentCatalog {
                 family: Family::Nav,
                 path: nav_rel.clone(),
             };
+            if conflict {
+                return Err(CatalogError::DuplicateResource(coords.to_string()));
+            }
             self.insert(coords, src)?;
         }
         Ok(())
@@ -274,9 +350,11 @@ impl ContentCatalog {
     /// per Antora's rules: `component/version/module/…`, dropping the
     /// component segment for `ROOT`, the version segment when versionless,
     /// and the module segment for `ROOT`; images and attachments gain a
-    /// `_images/` / `_attachments/` family segment.
+    /// `_images/` / `_attachments/` family segment. Private files (a path
+    /// segment starting with `_`) have none.
     fn url_for(coords: &Coords) -> Option<String> {
-        if !coords.family.is_publishable() {
+        let private = coords.path.split('/').any(|s| s.starts_with('_'));
+        if private || !coords.family.is_publishable() {
             return None;
         }
 
@@ -428,6 +506,22 @@ impl ContentCatalog {
             path,
         })
     }
+}
+
+/// Drops empty and `.` segments of a `/`-separated path and folds `..` into
+/// its predecessor.
+fn normalize_path(path: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|last| *last != "..") => {
+                out.pop();
+            }
+            _ => out.push(segment),
+        }
+    }
+    out.join("/")
 }
 
 fn read_dir_sorted(dir: &Path) -> Result<Vec<PathBuf>, CatalogError> {
@@ -585,6 +679,147 @@ mod tests {
         assert_eq!(hit.coords.path, "sub/deep.adoc");
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn follows_antoras_file_classification() {
+        let dir =
+            std::env::temp_dir().join(format!("bokfell-classify-test-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let write = |path: &str| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "content\n").unwrap();
+        };
+        for path in [
+            "modules/ROOT/pages/index.adoc",
+            "modules/ROOT/pages/index.adoc~",
+            "modules/ROOT/pages/notes.txt",
+            "modules/ROOT/pages/_hidden.adoc",
+            "modules/ROOT/pages/_drafts/next.adoc",
+            "modules/ROOT/pages/nav.adoc",
+            "modules/ROOT/images/_src/logo.png",
+            "modules/ROOT/images/logo.png",
+            "modules/ROOT/images/README",
+            "modules/ROOT/attachments/LICENSE",
+            "modules/_extra/pages/more.adoc",
+        ] {
+            write(path);
+        }
+        std::fs::write(
+            dir.join("antora.yml"),
+            "name: demo\nversion: ~\nnav:\n- modules/ROOT/pages/./nav.adoc\n\
+             - modules/ROOT/images/../pages//nav.adoc\n",
+        )
+        .unwrap();
+
+        let mut catalog = ContentCatalog::new();
+        catalog.scan_source(&dir).unwrap();
+
+        let mut published: Vec<&str> = catalog
+            .files()
+            .iter()
+            .filter_map(|f| f.url.as_deref())
+            .collect();
+        published.sort_unstable();
+        assert_eq!(
+            published,
+            [
+                "demo/_attachments/LICENSE",
+                "demo/_extra/more.html",
+                "demo/_images/logo.png",
+                "demo/index.html",
+            ]
+        );
+
+        // Private files stay addressable, for `include::page$_hidden.adoc[]`.
+        let from = coords("demo", "ROOT", Family::Page, "index.adoc");
+        let hidden = catalog
+            .resolve(
+                &ResourceRef::parse("page$_hidden.adoc").unwrap(),
+                &from,
+                Family::Partial,
+            )
+            .unwrap();
+        assert_eq!(hidden.url, None);
+
+        assert_eq!(catalog.files_of(Family::Nav).count(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn merges_a_distributed_component_version() {
+        let base =
+            std::env::temp_dir().join(format!("bokfell-distributed-test-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        let write = |path: &str, content: &str| {
+            let path = base.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        };
+        write(
+            "a/antora.yml",
+            "name: demo\nversion: '1.0'\ntitle: First\ndisplay_version: One\n\
+             nav:\n- modules/ROOT/nav.adoc\n",
+        );
+        write("a/modules/ROOT/nav.adoc", "* xref:index.adoc[]\n");
+        write("a/modules/ROOT/pages/index.adoc", "= Index\n");
+
+        // The second source overrides only the keys it states, and its nav
+        // list names a file that lives in the first source, a file twice,
+        // and a file that no source has.
+        write(
+            "b/antora.yml",
+            "name: demo\nversion: '1.0'\ntitle: Second\n\
+             nav:\n- modules/api/nav.adoc\n- modules/ROOT/nav.adoc\n- modules/api/nav.adoc\n- gone.adoc\n",
+        );
+        write("b/modules/api/nav.adoc", "* xref:options.adoc[]\n");
+        write("b/modules/api/pages/options.adoc", "= Options\n");
+
+        let mut catalog = ContentCatalog::new();
+        let first = catalog.scan_source(&base.join("a")).unwrap();
+        let second = catalog.scan_source(&base.join("b")).unwrap();
+        assert_eq!(first, second);
+
+        assert_eq!(catalog.versions_of("demo").len(), 1);
+        let component = &catalog.components()[0];
+        assert_eq!(component.desc.title(), "Second");
+        assert_eq!(component.desc.display_version.as_deref(), Some("One"));
+        assert_eq!(component.desc.version.as_deref(), Some("1.0"));
+        assert_eq!(catalog.files_of(Family::Page).count(), 2);
+
+        let navs: Vec<&PathBuf> = catalog.files_of(Family::Nav).map(|f| &f.src_path).collect();
+        assert_eq!(
+            navs,
+            [
+                &base.join("b/modules/api/nav.adoc"),
+                &base.join("a/modules/ROOT/nav.adoc"),
+                &base.join("a/gone.adoc"),
+            ]
+        );
+        for file in catalog.files() {
+            assert_eq!(catalog.get(&file.coords).unwrap().src_path, file.src_path);
+        }
+
+        // The same page in both sources is still a conflict.
+        write("c/antora.yml", "name: demo\nversion: '1.0'\n");
+        write("c/modules/ROOT/pages/index.adoc", "= Other\n");
+        assert!(matches!(
+            catalog.scan_source(&base.join("c")),
+            Err(CatalogError::DuplicateResource(_))
+        ));
+
+        // So is the same navigation file.
+        write("d/antora.yml", "name: demo\nversion: '1.0'\n");
+        write("d/modules/api/nav.adoc", "* Other\n");
+        let mut catalog = ContentCatalog::new();
+        catalog.scan_source(&base.join("b")).unwrap();
+        assert!(matches!(
+            catalog.scan_source(&base.join("d")),
+            Err(CatalogError::DuplicateResource(_))
+        ));
+
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]
