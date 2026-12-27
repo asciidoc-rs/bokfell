@@ -466,3 +466,100 @@ fn projects_coverage_onto_rendered_blocks() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn highlights_code_blocks_when_composing_a_page() {
+    let root = std::env::temp_dir().join(format!("bokfell-e2e-code-{}", std::process::id()));
+    write(
+        &root.join("antora.yml"),
+        "name: demo\ntitle: Demo Docs\nversion: ~\n",
+    );
+    write(
+        &root.join("modules/ROOT/pages/index.adoc"),
+        "= Code\n\
+         \n\
+         [source,rust]\n\
+         ----\n\
+         let x = 1; // <1>\n\
+         let y: Vec<u8>;\n\
+         ----\n\
+         <1> A number.\n\
+         \n\
+         [source,sh,subs=+quotes]\n\
+         ----\n\
+         cargo install *bokfell*\n\
+         ----\n\
+         \n\
+         [source,no-such-language]\n\
+         ----\n\
+         let z = 1;\n\
+         ----\n",
+    );
+
+    let compose = |attributes: Vec<(String, Option<String>)>| {
+        let mut catalog = ContentCatalog::new();
+        catalog.scan_source(&root).unwrap();
+        let site = Pipeline::new(catalog, attributes).render_site().unwrap();
+        let page = &site.pages[0];
+        assert!(page.warnings.is_empty(), "{:?}", page.warnings);
+        Theme::default_theme()
+            .unwrap()
+            .compose_page(&PageContext {
+                site_title: "Demo",
+                url: &page.url,
+                title_html: page.title_html.as_deref(),
+                title_text: page.title_text.as_deref(),
+                description: None,
+                edit_url: None,
+                site_url: None,
+                canonical_url: None,
+                root_path: None,
+                contents: &page.contents,
+                nav: &site.navs[0].1,
+                home_url: "index.html",
+                versions: &[],
+                coverage: None,
+                diff: None,
+                overlay_json: None,
+            })
+            .unwrap()
+    };
+
+    let html = compose(Vec::new());
+    assert!(
+        html.contains("<span class=\"storage type\">let</span> x"),
+        "{html}"
+    );
+
+    // The callout number survives, outside the comment that hides it.
+    assert!(
+        html.contains("// </span><b class=\"conum\">(1)</b>\n"),
+        "{html}"
+    );
+    assert!(
+        html.contains("Vec&lt;<span class=\"storage type\">u8</span>&gt;"),
+        "{html}"
+    );
+
+    // So does the markup of an extra substitution.
+    assert!(
+        html.contains(
+            "<span class=\"variable function\">cargo</span> install <strong>bokfell</strong>"
+        ),
+        "{html}"
+    );
+    assert!(html.contains(">let z = 1;</code>"), "{html}");
+
+    // Blocks marked for a client-side highlighter are left to it.
+    let html = compose(vec![(
+        "source-highlighter".to_string(),
+        Some("highlight.js".to_string()),
+    )]);
+    assert!(
+        html.contains("<pre class=\"highlightjs highlight\">"),
+        "{html}"
+    );
+    assert!(html.contains(">let x = 1; // <b"), "{html}");
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

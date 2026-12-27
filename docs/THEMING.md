@@ -68,3 +68,21 @@ reference). It keys colors off CSS custom properties (`--bf-*`) with a
 `prefers-color-scheme: dark` override, so a lightweight restyle can be a
 `layout.html` that links your own stylesheet after `css_href` and
 redefines the variables.
+
+## Code blocks
+
+Source blocks are highlighted while the site builds, with no script in
+the page. `page.contents` already carries the result: `<span>` elements
+whose classes name the kind of token (`comment`, `keyword`, `string`,
+`entity name function`, …). The built-in stylesheet colors them inside
+`pre.highlight` from the `--bf-tok-*` variables, so redefining those
+restyles the code.
+
+A block with no language, or one Bokfell has no grammar for (AsciiDoc,
+TOML and TypeScript, for example), stays plain text.
+
+To use highlight.js or Prettify from your own layout instead, set the
+`source-highlighter` attribute to `highlight.js` or `prettify` in the
+playbook. Bokfell then leaves the blocks for that script to highlight.
+Bokfell does not load the script itself, so with the built-in layout
+those blocks stay plain.

@@ -39,9 +39,9 @@ A Cargo workspace; directory → package:
   dirs, worktree overlays, cached bare git clones).
 - `render/` — `bokfell-render`: catalog-aware conversion via
   `asciidoc-html5` (two-phase parse, site-wide xref resolution, embedded
-  rendering, highlighting).
+  rendering).
 - `theme/` — `bokfell-theme`: templating, built-in default theme, theme-dir
-  overrides.
+  overrides, syntax highlighting.
 - `diff/` — `bokfell-diff`: AsciiDoc-aware structural diff (kept
   generator-independent).
 - `coverage/` — `bokfell-coverage`: the spec-coverage engine (RFC 0001):

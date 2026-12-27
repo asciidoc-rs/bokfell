@@ -202,11 +202,11 @@ bokfell-aggregate/  content sources → virtual files: local dirs, worktree
 bokfell-render/     catalog-aware conversion: deferred parse of all pages,
                     merged reference resolution (ReferenceResolver over the
                     ContentCatalog), asciidoc-html5 embedded rendering,
-                    include resolution through the catalog (planned:
-                    syntect highlighting of page code blocks)
+                    include resolution through the catalog
 bokfell-theme/      minijinja templating, built-in default theme, theme-dir
                     overrides, page/site template model, nav/breadcrumb/
-                    version-selector composition
+                    version-selector composition, syntect highlighting
+                    of page code blocks
 bokfell-diff/       AsciiDoc-aware structural diff (standalone value): block
                     alignment + classification, inline word-diff,
                     annotated-HTML emission
@@ -310,7 +310,7 @@ here, revisited only with evidence):
 | Templates | `minijinja` (decided at M0) | Both minijinja and Tera 2 are maintained Jinja2-family engines in 2026. minijinja wins on a years-stable API, minimal dependencies, and Apache-2.0 licensing clarity; Tera 2's components feature is attractive but its 2.x API stabilized only weeks before M0. Revisit only with concrete evidence of a limitation |
 | Watcher | `notify-debouncer-full` (`notify`) | Ecosystem standard (Zola, cargo-watch); Zola's event-filtering layer maps the platform quirks to copy |
 | HTTP/WS | `axum` (dev server only) | What Zola converged on for serve+WS on one port; only `bokfell-serve` depends on it |
-| Highlighting | `syntect` | Build-time, no client JS. In use for the test sources the coverage overlay inlines; code blocks on pages are not highlighted yet. `giallo` (the TextMate-grammar highlighter Zola moved to in 0.22) was evaluated and ruled out: it is EUPL-1.2 (verified on crates.io, 2026-09), incompatible as a dependency of this MIT OR Apache-2.0 project |
+| Highlighting | `syntect` | Build-time, no client JS. Used for code blocks on pages, as the theme composes them, and for the test sources the coverage overlay inlines. Languages without a grammar in `syntect`'s default set (AsciiDoc, TOML and TypeScript, for example) stay plain. `giallo` (the TextMate-grammar highlighter Zola moved to in 0.22) was evaluated and ruled out: it is EUPL-1.2 (verified on crates.io, 2026-09), incompatible as a dependency of this MIT OR Apache-2.0 project |
 | Parallelism | `rayon` (planned, not yet a dependency) | Per-page conversion, matches Zola's model |
 | Diff primitives | `similar` | Word/line diffs for changed inline content |
 
