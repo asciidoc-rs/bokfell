@@ -152,6 +152,12 @@ impl ContentCatalog {
             desc.version = Some(version.to_string());
         }
 
+        // One spelling per file, so that nav entries compare with each other
+        // and with the paths a scan finds.
+        for path in &mut desc.nav {
+            *path = normalize_path(path);
+        }
+
         // The scanned component's key, so callers can associate
         // per-source data (e.g. spec coverage) with exactly the component
         // version this scan contributed.
@@ -286,14 +292,17 @@ impl ContentCatalog {
             }
 
             // Any root of a distributed component version may hold the
-            // file. A missing one is registered all the same, so that
-            // reading it reports the problem.
-            let src = component
+            // file, but only one of them. A missing file is registered all
+            // the same, so that reading it reports the problem.
+            let mut found = component
                 .roots
                 .iter()
                 .map(|root| root.join(nav_rel))
-                .find(|path| path.is_file())
+                .filter(|path| path.is_file());
+            let src = found
+                .next()
                 .unwrap_or_else(|| component.roots[0].join(nav_rel));
+            let conflict = found.next().is_some();
 
             // Derive the nav file's module from its standard location
             // (`modules/<module>/nav.adoc`); fall back to ROOT.
@@ -313,6 +322,9 @@ impl ContentCatalog {
                 family: Family::Nav,
                 path: nav_rel.clone(),
             };
+            if conflict {
+                return Err(CatalogError::DuplicateResource(coords.to_string()));
+            }
             self.insert(coords, src)?;
         }
         Ok(())
@@ -494,6 +506,22 @@ impl ContentCatalog {
             path,
         })
     }
+}
+
+/// Drops empty and `.` segments of a `/`-separated path and folds `..` into
+/// its predecessor.
+fn normalize_path(path: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|last| *last != "..") => {
+                out.pop();
+            }
+            _ => out.push(segment),
+        }
+    }
+    out.join("/")
 }
 
 fn read_dir_sorted(dir: &Path) -> Result<Vec<PathBuf>, CatalogError> {
@@ -680,7 +708,8 @@ mod tests {
         }
         std::fs::write(
             dir.join("antora.yml"),
-            "name: demo\nversion: ~\nnav:\n- modules/ROOT/pages/nav.adoc\n",
+            "name: demo\nversion: ~\nnav:\n- modules/ROOT/pages/./nav.adoc\n\
+             - modules/ROOT/images/../pages//nav.adoc\n",
         )
         .unwrap();
 
@@ -777,6 +806,16 @@ mod tests {
         write("c/modules/ROOT/pages/index.adoc", "= Other\n");
         assert!(matches!(
             catalog.scan_source(&base.join("c")),
+            Err(CatalogError::DuplicateResource(_))
+        ));
+
+        // So is the same navigation file.
+        write("d/antora.yml", "name: demo\nversion: '1.0'\n");
+        write("d/modules/api/nav.adoc", "* Other\n");
+        let mut catalog = ContentCatalog::new();
+        catalog.scan_source(&base.join("b")).unwrap();
+        assert!(matches!(
+            catalog.scan_source(&base.join("d")),
             Err(CatalogError::DuplicateResource(_))
         ));
 
