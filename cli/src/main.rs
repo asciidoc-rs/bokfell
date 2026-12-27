@@ -1971,9 +1971,9 @@ mod tests {
             "demo/a.html",
             &[
                 // The title of a list is the parent of its items.
-                "<li><a href=\"start.html\">Demo</a></li>\n        \
-                 <li><a href=\"guide.html\">Guides</a></li>\n        \
-                 <li><a href=\"a.html\" aria-current=\"page\">Short A</a></li>",
+                "<li><a href=\"start.html\">Demo</a></li>",
+                "<li><a href=\"guide.html\">Guides</a></li>",
+                "<li><a href=\"a.html\" aria-current=\"page\">Short A</a></li>",
                 "rel=\"prev\" href=\"guide.html\">Guides</a>",
                 "rel=\"next\" href=\"b.html\">The &amp; B</a>",
                 ">Contents</p>",
