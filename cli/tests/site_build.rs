@@ -211,6 +211,8 @@ fn resolves_antora_links_and_attributes() {
              xref:_private.adoc[private] xref:q.adoc[]\n\n\
              image::here.png[]\n\nimage:nope.png[] image:other:nope.png[]\n\n\
              image::ROOT:here.png[]\n\nimage::../here.png[]\n\nimage::https://example.org/a.png[]\n\n\
+             image::api:a_b-c.png[]\n\nInline image:demo:api:a_b-c.png[] image:api:a_b-c.png[Mine]\n\n\
+             image:a&b.png[]\n\n\
              [#part]\n== Part\n\nText.\n",
         );
         write(
@@ -225,6 +227,8 @@ fn resolves_antora_links_and_attributes() {
         write(&root.join("modules/ROOT/partials/note.adoc"), "A note.\n");
         write(&root.join("modules/ROOT/attachments/data.zip"), "zip");
         write(&root.join("modules/ROOT/images/here.png"), "png");
+        write(&root.join("modules/ROOT/images/a&b.png"), "png");
+        write(&root.join("modules/api/images/a_b-c.png"), "png");
     }
 
     let mut catalog = ContentCatalog::new();
@@ -244,6 +248,15 @@ fn resolves_antora_links_and_attributes() {
         "A note.",
         "<a href=\"../_attachments/data.zip\">attachment$data.zip</a>",
         "<a href=\"page.html\">up</a>",
+        "<img src=\"../_images/here.png\" alt=\"here\">",
+        "<img src=\"../api/_images/a_b-c.png\" alt=\"a b c\">",
+        // Without a version, a component coordinate means the latest one.
+        "Inline <span class=\"image\"><img src=\"../../2.0/api/_images/a_b-c.png\" alt=\"a b c\"></span>",
+        "<img src=\"../api/_images/a_b-c.png\" alt=\"Mine\">",
+        "<img src=\"../_images/a&amp;b.png\"",
+        "<img src=\"https://example.org/a.png\" alt=\"a\">",
+        // A broken target stays as written.
+        "<img src=\"other:nope.png\" alt=\"nope\">",
     ] {
         assert!(
             old.contents.contains(expected),
@@ -260,8 +273,6 @@ fn resolves_antora_links_and_attributes() {
         [
             "image not found: nope.png",
             "image not found: other:nope.png",
-            "image resource IDs are not supported yet: ROOT:here.png",
-            "image resource IDs are not supported yet: ../here.png",
             "unresolved reference: missing.adoc",
             "unresolved reference: other:page.adoc#x",
             "unresolved reference: _private.adoc",
@@ -464,6 +475,77 @@ fn projects_coverage_onto_rendered_blocks() {
         "{included:?}"
     );
     assert_eq!(included.1, 1);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn tells_a_page_from_a_partial_with_the_same_name() {
+    let root = std::env::temp_dir().join(format!("bokfell-e2e-same-name-{}", std::process::id()));
+    write(
+        &root.join("antora.yml"),
+        "name: demo\ntitle: Demo Docs\nversion: ~\n",
+    );
+    write(
+        &root.join("modules/ROOT/pages/index.adoc"),
+        "= Home\n\nFrom the page.\n\ninclude::index.adoc[]\n\nFrom the page again.\n",
+    );
+    write(
+        &root.join("modules/ROOT/partials/index.adoc"),
+        "\nFrom the partial.\n",
+    );
+
+    let mut catalog = ContentCatalog::new();
+    catalog.scan_source(&root).unwrap();
+    let mut coverage = CoverageData::new();
+    coverage
+        .load_str(
+            r#"{ "coverage": { "docs/modules/ROOT/pages/index.adoc": { "2": 1, "3": 1, "7": 1 } } }"#,
+        )
+        .unwrap();
+    let pipeline = Pipeline::new(catalog, Vec::new()).with_coverage(vec![CoverageScope {
+        data: Arc::new(coverage),
+        prefix: "docs".to_string(),
+        components: vec![("demo".to_string(), None)],
+    }]);
+    let site = pipeline.render_site().unwrap();
+    let page = &site.pages[0];
+
+    let sources: Vec<(String, usize)> = page
+        .block_sources
+        .iter()
+        .map(|source| {
+            let (path, line) = source.as_ref().expect("block source");
+            let family = path.parent().unwrap().file_name().unwrap();
+            (family.to_str().unwrap().to_string(), *line)
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            ("pages".to_string(), 3),
+            ("partials".to_string(), 2),
+            ("pages".to_string(), 7),
+        ]
+    );
+
+    // Line 2 of the coverage data is the page's, not the partial's.
+    let states: Vec<BlockState> = page
+        .coverage
+        .as_ref()
+        .expect("coverage")
+        .blocks
+        .iter()
+        .map(|b| b.state)
+        .collect();
+    assert_eq!(
+        states,
+        [
+            BlockState::Verified,
+            BlockState::NonNormative,
+            BlockState::Verified,
+        ]
+    );
 
     std::fs::remove_dir_all(&root).ok();
 }

@@ -319,7 +319,7 @@ here, revisited only with evidence):
 The generator consumes the two existing crates through APIs that already
 exist — first verified against `asciidoc-parser` 0.31.0 and `asciidoc-html5`
 0.2.0, the releases that landed the parser's **inline AST**, and updated
-2026-12-27 for the versions in use now, **0.37.0** and **0.6.0**. The parser
+2026-12-27 for the versions in use now, **0.37.2** and **0.6.1**. The parser
 builds a structured inline tree per block (`Content::inlines`, nodes
 implementing `HasSpan`) and folds it to HTML at parse time through the
 `InlineRenderer` trait (default `HtmlInlineRenderer`), caching the result
@@ -343,14 +343,20 @@ in shape.
   catalog-backed handler serves `partial$`/`example$` resource IDs (and
   content read from bare git repos) today. The plan previously flagged this
   as a likely upstream ask; the trait already suffices.
+- **Catalog-backed images**: `Options::image_target_resolver`
+  (`asciidoc-html5` 0.6.1,
+  [asciidoc-html5#496](https://github.com/asciidoc-rs/asciidoc-html5/issues/496))
+  maps each image target to a URL, so `bokfell-render` resolves image
+  resource IDs through the ContentCatalog, as Antora does.
 - **Embedded rendering**: `asciidoc_html5::convert_document*` with
   `Options::standalone(false)` produces body-only HTML for the theme layer, exactly as
   Antora composes Asciidoctor's embeddable output into Handlebars layouts.
 - **Always-on source maps, now inline-deep**: every block carries a `Span`
   (line/col/byte offset), `Document::source_map().original_file_and_line()`
   translates through includes, and every *inline node* carries a span
-  too. The map names the page's own lines by the file's *base name*, not
-  its path, so `bokfell-render` keeps the page's real path alongside. This powers diff anchoring (§9.1), coverage line→block
+  too. The map marks lines from included files (`SourceLine::included`) and
+  names the page itself only by its *base name*, so `bokfell-render` keeps
+  the page's real path alongside. This powers diff anchoring (§9.1), coverage line→block
   mapping (§9.2), and click-to-source editing (§9.3) — at finer than block
   granularity where it matters.
 - **Catalogs**: `Document::catalog()` (ids, reftexts, footnotes; images/links
@@ -634,8 +640,8 @@ needs.
    this document now lives here (the copy in `asciidoc-html5` was removed).
 4. **Theme engine** — `minijinja` (see §7 table; decided 2026-09-06 at the
    M0 decision point).
-5. **Baseline crate versions** — `asciidoc-parser` 0.37.0 and
-   `asciidoc-html5` 0.6.0 (§8, updated 2026-12-27; M1 was built against
+5. **Baseline crate versions** — `asciidoc-parser` 0.37.2 and
+   `asciidoc-html5` 0.6.1 (§8, updated 2026-12-27; M1 was built against
    0.31.0 and 0.2.0, the inline-AST releases). Both need Rust 1.97, which
    sets Bokfell's MSRV.
 
