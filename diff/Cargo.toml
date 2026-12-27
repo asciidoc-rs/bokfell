@@ -10,4 +10,4 @@ categories = ["text-processing"]
 version.workspace = true
 
 [dependencies]
-similar = "2"
+similar = "3"
