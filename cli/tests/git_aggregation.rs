@@ -409,3 +409,73 @@ fn aggregates_several_start_paths() {
 
     std::fs::remove_dir_all(&base).ok();
 }
+
+#[test]
+fn fetching_refreshes_a_cached_remote() {
+    let base = std::env::temp_dir().join(format!("bokfell-git-fetch-{}", std::process::id()));
+    let repo = base.join("repo");
+    let cache = base.join("cache");
+    std::fs::remove_dir_all(&base).ok();
+    std::fs::create_dir_all(&repo).unwrap();
+
+    git(&repo, &["init", "-q", "-b", "main"]);
+    let commit = |text: &str, args: &[&str]| {
+        write(&repo.join("page.adoc"), text);
+        git(&repo, &["add", "."]);
+        git(&repo, &[&["commit", "-q", "-m", text], args].concat());
+    };
+    commit("one", &[]);
+
+    // A `file://` URL is cloned into the cache like any other remote; a
+    // plain path would be opened in place.
+    let path = repo.display().to_string().replace('\\', "/");
+    let url = format!("file:///{}", path.trim_start_matches('/'));
+
+    // The page as a build reads it, from the named branches (none means the
+    // remote's default branch).
+    let read = |fetch: bool, branches: &[&str]| {
+        let source = GitSource {
+            url: url.clone(),
+            branches: branches.iter().map(|b| b.to_string()).collect(),
+            tags: Vec::new(),
+            start_path: String::new(),
+            start_paths: Vec::new(),
+            version_from_ref: false,
+        };
+        let roots = Aggregator::new(cache.clone(), fetch)
+            .collect(&source)
+            .unwrap();
+        assert_eq!(roots.len(), 1);
+        std::fs::read_to_string(roots[0].path.join("page.adoc")).unwrap()
+    };
+    assert_eq!(read(true, &["main"]), "one");
+
+    // The cached clone is reused as it is until a build fetches.
+    commit("two", &[]);
+    assert_eq!(read(false, &["main"]), "one");
+    assert_eq!(read(true, &["main"]), "two");
+    assert_eq!(read(false, &[]), "two");
+
+    // A rewritten branch replaces the cached one, and new branches appear.
+    commit("three", &["--amend"]);
+    git(&repo, &["branch", "next"]);
+    assert_eq!(read(true, &[]), "three");
+    assert_eq!(read(false, &["next"]), "three");
+
+    // Caches from before gix 0.91 also track the branches under
+    // `refs/remotes/origin/`. Both sets have to stay current.
+    let clone = std::fs::read_dir(cache.join("repos"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let tracking = "+refs/heads/*:refs/remotes/origin/*";
+    git(&clone, &["config", "remote.origin.fetch", tracking]);
+    git(&clone, &["fetch", "-q", "origin"]);
+    commit("four", &[]);
+    assert_eq!(read(true, &["main"]), "four");
+    assert_eq!(read(false, &[]), "four");
+
+    std::fs::remove_dir_all(&base).ok();
+}

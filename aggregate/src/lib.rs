@@ -692,10 +692,20 @@ fn matched_refs(
     Ok(matched)
 }
 
+/// Refreshes a cached bare clone.
 fn fetch_repo(repo: &gix::Repository) -> Result<(), String> {
+    // `gix` saves no refspec for a bare clone, so name one here. It mirrors
+    // the branches, which also moves the branch `HEAD` points to. A cache
+    // from an older version has a refspec for `refs/remotes/origin/` too;
+    // adding to it keeps both sets of refs current.
     let remote = repo
         .find_default_remote(gix::remote::Direction::Fetch)
         .ok_or("repository has no fetch remote")?
+        .map_err(|e| e.to_string())?
+        .with_refspecs(
+            Some("+refs/heads/*:refs/heads/*"),
+            gix::remote::Direction::Fetch,
+        )
         .map_err(|e| e.to_string())?;
     let interrupt = AtomicBool::new(false);
     remote

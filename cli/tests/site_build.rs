@@ -518,6 +518,7 @@ fn highlights_code_blocks_when_composing_a_page() {
                 contents: &page.contents,
                 nav: &site.navs[0].1,
                 home_url: "index.html",
+                page_nav: PageNav::default(),
                 versions: &[],
                 coverage: None,
                 diff: None,
