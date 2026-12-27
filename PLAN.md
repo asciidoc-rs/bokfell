@@ -590,7 +590,9 @@ Ordered to dogfood early and keep every milestone shippable:
   Section-level search entries done (2026-09-11): each page indexes a
   lead entry plus one anchored entry per section heading, so results
   land on the matching section; section results show their parent page
-  for context. Still inside M7's umbrella: the actual `cargo publish`
+  for context. Page navigation done (2026-12-27): breadcrumbs, previous and
+  next links (`page-pagination`), and on-page contents in the default theme.
+  Still inside M7's umbrella: the actual `cargo publish`
   run (a maintainer act needing a crates.io token).*
 
 Coverage (M4) deliberately precedes diff (M5): its data pipeline is simpler,

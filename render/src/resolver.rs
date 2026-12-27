@@ -75,6 +75,15 @@ pub(crate) fn plain_attribute(document: &Document, name: &str) -> Option<String>
     }
 }
 
+/// Like [`plain_attribute`], but an attribute that is set without a value
+/// is an empty string.
+pub(crate) fn set_attribute(document: &Document, name: &str) -> Option<String> {
+    match &*document.attribute_value(name) {
+        InterpretedValue::Set => Some(String::new()),
+        _ => plain_attribute(document, name),
+    }
+}
+
 /// The site-wide reference index: one [`PageInfo`] per page, keyed by
 /// coordinates.
 #[derive(Debug, Default)]

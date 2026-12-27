@@ -11,7 +11,7 @@ use std::path::Path;
 
 use bokfell_model::{relative_url, NavItem, NavTree};
 pub use highlight::highlight_rust_lines;
-use minijinja::{context, Environment};
+use minijinja::{context, Environment, Value};
 
 /// The embedded default layout template.
 const DEFAULT_LAYOUT: &str = include_str!("../templates/layout.html");
@@ -67,6 +67,9 @@ pub struct PageContext<'a> {
     pub contents: &'a str,
     /// The component's navigation tree.
     pub nav: &'a NavTree,
+    /// What the breadcrumbs, the previous and next links, and the on-page
+    /// contents show in addition to `nav`.
+    pub page_nav: PageNav<'a>,
     /// The `href` the site title links to (site-root-relative URL of the
     /// start page redirect).
     pub home_url: &'a str,
@@ -106,6 +109,40 @@ impl PageContext<'_> {
             Some(root) => format!("{root}{target}"),
             None => relative_url(self.url, target),
         }
+    }
+}
+
+/// The navigation aids of one page. The default has none of them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PageNav<'a> {
+    /// The title of the page's component, which the breadcrumbs start with.
+    /// `None` renders no breadcrumbs, and no previous or next link.
+    pub component_title: Option<&'a str>,
+    /// The site-root-relative URL of the component version's start page.
+    pub component_url: Option<&'a str>,
+    /// The label for a page that is not in the navigation, as plain text.
+    pub nav_text: Option<&'a str>,
+    /// The `page-pagination` attribute, when set. The default layout shows
+    /// no previous or next link without it, only one of them for `prev` or
+    /// `next`, and both for any other value.
+    pub pagination: Option<&'a str>,
+    /// Nested `<ul>` lists that link to the page's sections.
+    pub toc_html: Option<&'a str>,
+    /// The heading for `toc_html`, when not "Contents".
+    pub toc_title: Option<&'a str>,
+}
+
+/// A labelled link of the breadcrumbs or the pagination.
+#[derive(Clone, Debug)]
+struct PageLink {
+    text: String,
+    /// The escaped `href`; `None` for an unlinked label.
+    href: Option<String>,
+}
+
+impl From<PageLink> for Value {
+    fn from(link: PageLink) -> Self {
+        context! { text => link.text, href => link.href }
     }
 }
 
@@ -206,6 +243,7 @@ impl Theme {
     /// Composes one page into a complete HTML document.
     pub fn compose_page(&self, ctx: &PageContext<'_>) -> Result<String, ThemeError> {
         let template = self.env.get_template("layout.html")?;
+        let links = page_links(ctx);
 
         let html = template.render(context! {
             bokfell_version => env!("CARGO_PKG_VERSION"),
@@ -216,6 +254,12 @@ impl Theme {
                 description => ctx.description,
                 contents => ctx.contents,
                 url => ctx.url,
+                breadcrumbs => links.breadcrumbs,
+                previous => links.previous,
+                next => links.next,
+                pagination => ctx.page_nav.pagination,
+                toc_html => ctx.page_nav.toc_html,
+                toc_title => ctx.page_nav.toc_title.unwrap_or("Contents"),
             },
             nav_html => nav_html(ctx),
             versions_html => versions_html(ctx),
@@ -279,6 +323,69 @@ impl Theme {
              <body><a href=\"{escaped}\">Redirecting…</a></body>\n</html>\n"
         )
     }
+}
+
+/// The links around one page.
+#[derive(Default)]
+struct PageLinks {
+    breadcrumbs: Vec<PageLink>,
+    previous: Option<PageLink>,
+    next: Option<PageLink>,
+}
+
+/// Derives the breadcrumbs and the previous and next links, by Antora's
+/// rules. A page that is not in the navigation is a breadcrumb of its own
+/// below the component. The component's start page needs no entry to lead on
+/// to the first page of the navigation, or back from it.
+fn page_links(ctx: &PageContext<'_>) -> PageLinks {
+    let Some(component_title) = ctx.page_nav.component_title else {
+        return PageLinks::default();
+    };
+    let link = |text: &str, url: Option<&str>| PageLink {
+        text: text.to_string(),
+        href: url.map(|url| escape_html(&ctx.href(url))),
+    };
+    let item_link =
+        |item: &NavItem| link(&item.text, item.url.as_deref().filter(|_| item.internal));
+
+    let start_url = ctx.page_nav.component_url;
+    let at_start = start_url == Some(ctx.url);
+    let component = || link(component_title, start_url);
+
+    let mut links = match ctx.nav.locate(ctx.url) {
+        Some(position) => PageLinks {
+            breadcrumbs: position.trail.into_iter().map(item_link).collect(),
+            previous: position
+                .previous
+                .map(item_link)
+                .or_else(|| (!at_start && start_url.is_some()).then(component)),
+            next: position.next.map(item_link),
+        },
+        None => PageLinks {
+            breadcrumbs: ctx
+                .page_nav
+                .nav_text
+                .map(|text| link(text, Some(ctx.url)))
+                .into_iter()
+                .collect(),
+            previous: None,
+            next: ctx
+                .nav
+                .first_page_after(ctx.url)
+                .filter(|_| at_start)
+                .map(item_link),
+        },
+    };
+
+    // Navigation often starts with an entry named like the component.
+    if links
+        .breadcrumbs
+        .first()
+        .is_some_and(|first| first.text != component_title)
+    {
+        links.breadcrumbs.insert(0, component());
+    }
+    links
 }
 
 /// Renders the page-version selector: nothing for a single version, else
@@ -396,6 +503,7 @@ mod tests {
             html: String::new(),
             text: text.to_string(),
             url: url.map(str::to_string),
+            internal: url.is_some_and(|url| !url.contains("://")),
             children,
         }
     }
@@ -425,6 +533,7 @@ mod tests {
                 title_text: Some("Options"),
                 contents: "<div class=\"paragraph\"><p>Body.</p></div>",
                 nav: &nav,
+                page_nav: PageNav::default(),
                 home_url: "index.html",
                 description: None,
                 edit_url: None,
@@ -458,6 +567,143 @@ mod tests {
         assert!(!html.contains("bokfell-overlay.js"));
     }
 
+    /// Composes the page at `url` of a component that starts at
+    /// `c/index.html`.
+    fn compose_with_nav(url: &str, nav: &NavTree, page_nav: PageNav<'_>) -> String {
+        Theme::default_theme()
+            .unwrap()
+            .compose_page(&PageContext {
+                site_title: "Site",
+                url,
+                title_html: None,
+                title_text: None,
+                contents: "",
+                nav,
+                page_nav: PageNav {
+                    component_title: Some("C & D"),
+                    component_url: Some("c/index.html"),
+                    nav_text: Some("Page <x>"),
+                    ..page_nav
+                },
+                home_url: "index.html",
+                description: None,
+                edit_url: None,
+                site_url: None,
+                canonical_url: None,
+                root_path: None,
+                versions: &[],
+                coverage: None,
+                diff: None,
+                overlay_json: None,
+            })
+            .unwrap()
+    }
+
+    /// The part of `html` between two markers, without line breaks.
+    fn between(html: &str, start: &str, end: &str) -> String {
+        let (_, rest) = html.split_once(start).unwrap_or_default();
+        let (part, _) = rest.split_once(end).unwrap_or_default();
+        part.lines().map(str::trim).collect()
+    }
+
+    fn sample_nav() -> NavTree {
+        NavTree {
+            items: vec![item(
+                "Group & co",
+                None,
+                vec![
+                    item("One", Some("c/m/one.html"), Vec::new()),
+                    item("Two", Some("c/two.html#part"), Vec::new()),
+                ],
+            )],
+        }
+    }
+
+    #[test]
+    fn breadcrumbs_follow_the_navigation() {
+        let crumbs = |url: &str, nav: &NavTree| {
+            let html = compose_with_nav(url, nav, PageNav::default());
+            between(&html, "<ol>", "</ol>")
+        };
+        assert_eq!(
+            crumbs("c/m/one.html", &sample_nav()),
+            "<li><a href=\"../index.html\">C &amp; D</a></li>\
+             <li>Group &amp; co</li>\
+             <li><a href=\"one.html\" aria-current=\"page\">One</a></li>"
+        );
+        assert_eq!(
+            crumbs("c/orphan.html", &sample_nav()),
+            "<li><a href=\"index.html\">C &amp; D</a></li>\
+             <li><a href=\"orphan.html\" aria-current=\"page\">Page &lt;x&gt;</a></li>"
+        );
+
+        // An entry named like the component stands for it.
+        let nav = NavTree {
+            items: vec![item("C & D", Some("c/index.html"), Vec::new())],
+        };
+        assert_eq!(
+            crumbs("c/index.html", &nav),
+            "<li><a href=\"index.html\" aria-current=\"page\">C &amp; D</a></li>"
+        );
+    }
+
+    #[test]
+    fn pagination_follows_the_attribute() {
+        let links = |url: &str, pagination: Option<&str>| {
+            let page_nav = PageNav {
+                pagination,
+                ..Default::default()
+            };
+            let html = compose_with_nav(url, &sample_nav(), page_nav);
+            between(&html, "aria-label=\"Pagination\">", "</nav>")
+        };
+        let prev = "<a class=\"prev\" rel=\"prev\" href=\"../index.html\">C &amp; D</a>";
+        let next = "<a class=\"next\" rel=\"next\" href=\"../two.html#part\">Two</a>";
+        let both = format!("{prev}{next}");
+        for (pagination, expected) in [
+            (None, ""),
+            (Some(""), both.as_str()),
+            (Some("prev"), prev),
+            (Some("next"), next),
+        ] {
+            assert_eq!(links("c/m/one.html", pagination), expected);
+        }
+
+        // The last page, the start page, and a page outside the navigation.
+        assert_eq!(
+            links("c/two.html", Some("")),
+            "<a class=\"prev\" rel=\"prev\" href=\"m/one.html\">One</a>"
+        );
+        assert_eq!(links("c/two.html", Some("next")), "");
+        assert_eq!(
+            links("c/index.html", Some("")),
+            "<a class=\"next\" rel=\"next\" href=\"m/one.html\">One</a>"
+        );
+        let orphan = PageNav {
+            pagination: Some(""),
+            ..Default::default()
+        };
+        assert!(!compose_with_nav("c/orphan.html", &sample_nav(), orphan).contains("pagination"));
+    }
+
+    #[test]
+    fn contents_list_only_for_pages_with_sections() {
+        let toc = |toc_html, toc_title| PageNav {
+            toc_html,
+            toc_title,
+            ..Default::default()
+        };
+        let list = "<ul class=\"sectlevel1\"></ul>";
+        let html = compose_with_nav("c/a.html", &sample_nav(), toc(Some(list), None));
+        assert!(html.contains("<main class=\"doc has-toc\">"));
+        assert!(html.contains(">Contents</p>"));
+        assert!(html.contains(list));
+        let html = compose_with_nav("c/a.html", &sample_nav(), toc(Some(list), Some("Here")));
+        assert!(html.contains(">Here</p>"));
+        let html = compose_with_nav("c/a.html", &sample_nav(), toc(None, Some("Here")));
+        assert!(!html.contains("page-toc") && !html.contains("has-toc"));
+    }
+
     #[test]
     fn composes_the_overlay_badges_and_payload() {
         verifies!(
@@ -473,6 +719,7 @@ mod tests {
                 title_text: Some("Page"),
                 contents: "<div class=\"paragraph\"><p>Body.</p></div>",
                 nav: &NavTree::default(),
+                page_nav: PageNav::default(),
                 home_url: "index.html",
                 description: None,
                 edit_url: None,
@@ -559,6 +806,7 @@ mod tests {
                 title_text: Some("Page"),
                 contents: "<div class=\"paragraph\"><p>Body.</p></div>",
                 nav: &NavTree::default(),
+                page_nav: PageNav::default(),
                 home_url: "index.html",
                 description: None,
                 edit_url: None,

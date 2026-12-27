@@ -66,8 +66,18 @@ pub struct RenderedPage {
     pub title_html: Option<String>,
     /// The page title as plain text (for `<title>` and labels).
     pub title_text: Option<String>,
+    /// The page's label in navigation, as plain text: its `navtitle`
+    /// attribute, else its title.
+    pub nav_text: Option<String>,
     /// The page's `description` attribute, as plain text.
     pub description: Option<String>,
+    /// The `page-pagination` attribute, when set (it is often empty).
+    pub pagination: Option<String>,
+    /// Nested `<ul>` lists that link to the page's sections, as deep as
+    /// `page-toclevels` says. `None` when there are no sections to list.
+    pub toc_html: Option<String>,
+    /// The `page-toctitle` attribute, when set: the heading for `toc_html`.
+    pub toc_title: Option<String>,
     /// The web page to edit the source file on, when known.
     pub edit_url: Option<String>,
     /// The embedded (body-only) HTML contents.
@@ -355,7 +365,12 @@ impl Pipeline {
                 url: page.url.clone(),
                 title_html: own.title_html.clone(),
                 title_text: own.title_text.clone(),
+                nav_text: own.nav_text.clone(),
                 description: resolver::plain_attribute(&page.document, "description"),
+                pagination: resolver::set_attribute(&page.document, "page-pagination"),
+                toc_html: toc_html(&page.document),
+                toc_title: resolver::plain_attribute(&page.document, "page-toctitle")
+                    .filter(|title| !title.is_empty()),
                 edit_url: page.edit_url.take(),
                 contents,
                 warnings: std::mem::take(&mut page.warnings),
@@ -815,6 +830,17 @@ impl Pipeline {
             .find(|c| c.desc.name == coords.component && c.desc.version == coords.version)
             .ok_or_else(|| RenderError::UnknownComponent(coords.to_string()))
     }
+}
+
+/// The list of links to a page's sections: two levels of them, unless
+/// `page-toclevels` gives another depth. Zero or less turns it off.
+fn toc_html(document: &asciidoc_html5::Document) -> Option<String> {
+    let levels = resolver::plain_attribute(document, "page-toclevels")
+        .and_then(|levels| levels.trim().parse::<i32>().ok())
+        .unwrap_or(2);
+    let levels = usize::try_from(levels).ok().filter(|levels| *levels > 0)?;
+    let options = asciidoc_html5::OutlineOptions::new().toclevels(levels);
+    Some(asciidoc_html5::convert_outline_with(document, &options)).filter(|html| !html.is_empty())
 }
 
 /// Whether a relative path's `..` segments lead out of the directory it
