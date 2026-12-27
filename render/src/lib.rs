@@ -14,6 +14,7 @@
 //!
 //! [`Document::resolve_references`]: asciidoc_parser::Document::resolve_references
 
+mod aliases;
 mod blockmap;
 mod includes;
 mod inline_text;
@@ -21,10 +22,12 @@ mod navbuild;
 mod resolver;
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+pub use aliases::PageAlias;
 use asciidoc_parser::{parser::HtmlInlineRenderer, warnings::WarningSeverity, SafeMode};
 pub use blockmap::client_selector as overlay_client_selector;
 use bokfell_coverage::{CoverageDatabase, CoverageScope, MeasuredPage, PageCoverage, SpecBlock};
@@ -49,6 +52,17 @@ pub enum RenderError {
     /// A page's component is not registered in the catalog.
     #[error("page {0} belongs to unknown component")]
     UnknownComponent(String),
+
+    /// A page claims an alias that is a page or another alias.
+    #[error("{page} cannot have the alias {alias}: it already leads to {taken_by}")]
+    AliasTaken {
+        /// The page claiming the alias.
+        page: String,
+        /// The alias.
+        alias: String,
+        /// The page that has the alias's coordinates or claimed it before.
+        taken_by: String,
+    },
 }
 
 /// The site-root-relative URL of the page for missing URLs: static hosts
@@ -170,6 +184,20 @@ pub struct RenderedSite {
     /// Human-readable warnings about the navigation files, each naming its
     /// file.
     pub nav_warnings: Vec<String>,
+    /// Every page alias, each at a URL no page has.
+    pub aliases: Vec<PageAlias>,
+    /// Human-readable warnings about the component versions' start pages.
+    pub start_page_warnings: Vec<String>,
+    /// The position in `pages` that each page's or alias's coordinates lead
+    /// to.
+    positions: HashMap<Coords, usize>,
+}
+
+impl RenderedSite {
+    /// The page at `coords`, or the one an alias there leads to.
+    pub fn page(&self, coords: &Coords) -> Option<&RenderedPage> {
+        self.positions.get(coords).map(|&i| &self.pages[i])
+    }
 }
 
 /// The render pipeline over one content catalog.
@@ -323,6 +351,17 @@ impl Pipeline {
             );
         }
 
+        // Phase 2a': aliases, which references resolve through.
+        let start_page_warnings = aliases::register_start_pages(&self.catalog, &mut index)?;
+        for page in &mut parsed {
+            page.warnings.extend(aliases::register_page_aliases(
+                &self.catalog,
+                &mut index,
+                &page.coords,
+                &page.document,
+            )?);
+        }
+
         // Phase 2b': page diffs against the configured base, computed
         // while every parsed document is still immutable (PLAN.md §9.1).
         let mut diffs: Vec<Option<PageDiff>> = match &self.diff_base {
@@ -392,10 +431,23 @@ impl Pipeline {
             ));
         }
 
+        let aliases = index.into_aliases();
+        let mut positions: HashMap<Coords, usize> = pages
+            .iter()
+            .enumerate()
+            .map(|(i, page)| (page.coords.clone(), i))
+            .collect();
+        for alias in &aliases {
+            positions.insert(alias.coords.clone(), positions[&alias.target]);
+        }
+
         Ok(RenderedSite {
             pages,
             navs,
             nav_warnings,
+            aliases,
+            start_page_warnings,
+            positions,
         })
     }
 

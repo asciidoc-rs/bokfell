@@ -423,7 +423,7 @@ impl ContentCatalog {
     /// and the module segment for `ROOT`; images and attachments gain a
     /// `_images/` / `_attachments/` family segment. Private files (a path
     /// segment starting with `_`) have none.
-    fn url_for(coords: &Coords) -> Option<String> {
+    pub fn url_for(coords: &Coords) -> Option<String> {
         let private = coords.path.split('/').any(|s| s.starts_with('_'));
         if private || !coords.family.is_publishable() {
             return None;
@@ -530,16 +530,6 @@ impl ContentCatalog {
             .collect()
     }
 
-    /// The site-root-relative URL search engines should index for the page
-    /// at `coords`: that of the newest version of the page that is not a
-    /// prerelease (Antora's rule). `None` when there is no such version.
-    pub fn canonical_url(&self, coords: &Coords) -> Option<&str> {
-        self.versions_of_resource(coords)
-            .into_iter()
-            .filter(|(component, _)| !component.is_prerelease())
-            .find_map(|(_, file)| file?.url.as_deref())
-    }
-
     /// All cataloged files.
     pub fn files(&self) -> &[VirtualFile] {
         &self.files
@@ -569,6 +559,17 @@ impl ContentCatalog {
         from: &Coords,
         default_family: Family,
     ) -> Option<&VirtualFile> {
+        self.get(&self.resolve_coords(reference, from, default_family))
+    }
+
+    /// The coordinates [`resolve`](Self::resolve) looks up, whether or not
+    /// the catalog holds such a file.
+    pub fn resolve_coords(
+        &self,
+        reference: &ResourceRef,
+        from: &Coords,
+        default_family: Family,
+    ) -> Coords {
         let family = reference.family.unwrap_or(default_family);
 
         let component = reference
@@ -585,7 +586,8 @@ impl ContentCatalog {
             // `_` is the resource-ID spelling of "versionless".
             (v != "_").then(|| v.clone())
         } else if reference.component.is_some() {
-            self.latest_of(&component)?.desc.version.clone()
+            self.latest_of(&component)
+                .and_then(|latest| latest.desc.version.clone())
         } else {
             from.version.clone()
         };
@@ -602,13 +604,13 @@ impl ContentCatalog {
         let path = normalize_path(&format!("{base}/{}", reference.path));
         let path = path.trim_start_matches("../").to_string();
 
-        self.get(&Coords {
+        Coords {
             component,
             version,
             module,
             family,
             path,
-        })
+        }
     }
 }
 
