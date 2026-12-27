@@ -150,12 +150,16 @@ pub fn public_repo_url(url: &str) -> String {
         return format!("{scheme}://{host}{path}");
     }
 
-    // `git@host:path`, unless a file has that name.
+    // `git@host:path` or `host:path`, unless a file has that name. As in git,
+    // a slash before the colon means a path, and so does a single letter: that
+    // is a Windows drive.
     if let Some((user_host, path)) = url.split_once(':') {
-        if let Some((_, host)) = user_host.split_once('@') {
-            if !host.contains('/') && !Path::new(url).exists() {
-                return format!("https://{host}/{}", path.trim_start_matches('/'));
-            }
+        let host = user_host.rsplit('@').next().unwrap_or(user_host);
+        let is_host = !user_host.contains(['/', '\\'])
+            && !host.is_empty()
+            && (user_host.contains('@') || host.len() > 1);
+        if is_host && !Path::new(url).exists() {
+            return format!("https://{host}/{}", path.trim_start_matches('/'));
         }
     }
 
@@ -277,6 +281,9 @@ mod tests {
             ),
             ("ssh://git@ex.org:22/a.git", "https://ex.org/a.git"),
             ("git@ex.org:/a/b.git", "https://ex.org/a/b.git"),
+            ("ex.org:a/b.git", "https://ex.org/a/b.git"),
+            ("./no:such/repo", "file:///./no:such/repo"),
+            ("Q:/no/such/repo", "file:///Q:/no/such/repo"),
             ("/no/such/repo", "file:///no/such/repo"),
             ("file:///srv/repo", "file:///srv/repo"),
         ] {
