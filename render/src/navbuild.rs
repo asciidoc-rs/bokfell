@@ -14,19 +14,22 @@ use bokfell_model::{ContentCatalog, Coords, Family, NavItem, NavTree, ResourceRe
 
 use crate::{inline_text::inline_text, resolver::SiteIndex};
 
+/// What nav entries resolve against, and where the targets that don't are
+/// reported.
+pub(crate) struct NavContext<'a> {
+    pub catalog: &'a ContentCatalog,
+    pub index: &'a SiteIndex,
+    pub coords: &'a Coords,
+    pub unresolved: Vec<String>,
+}
+
 /// Appends the top-level lists of one parsed nav file to `tree`.
-pub(crate) fn extend_tree(
-    tree: &mut NavTree,
-    document: &Document,
-    catalog: &ContentCatalog,
-    index: &SiteIndex,
-    nav_coords: &Coords,
-) {
+pub(crate) fn extend_tree(tree: &mut NavTree, document: &Document, context: &mut NavContext<'_>) {
     for block in document.child_blocks() {
         if let Block::List(list) = block {
             for child in list.child_blocks() {
                 if let Block::ListItem(item) = child {
-                    if let Some(nav_item) = nav_item(item, catalog, index, nav_coords) {
+                    if let Some(nav_item) = nav_item(item, context) {
                         tree.items.push(nav_item);
                     }
                 }
@@ -35,12 +38,7 @@ pub(crate) fn extend_tree(
     }
 }
 
-fn nav_item<'src>(
-    item: &'src ListItem<'src>,
-    catalog: &ContentCatalog,
-    index: &SiteIndex,
-    nav_coords: &Coords,
-) -> Option<NavItem> {
+fn nav_item<'src>(item: &'src ListItem<'src>, context: &mut NavContext<'_>) -> Option<NavItem> {
     let mut entry = NavItem::default();
 
     for child in item.child_blocks() {
@@ -48,7 +46,7 @@ fn nav_item<'src>(
             // The first simple block is the item's principal text.
             Block::Simple(simple) if entry.html.is_empty() => {
                 if let Some(inlines) = simple.inlines() {
-                    fill_from_inlines(&mut entry, inlines, catalog, index, nav_coords);
+                    fill_from_inlines(&mut entry, inlines, context);
                 }
                 if let Some(html) = simple.rendered_content() {
                     entry.html = html.to_string();
@@ -59,8 +57,7 @@ fn nav_item<'src>(
             Block::List(list) => {
                 for nested in list.child_blocks() {
                     if let Block::ListItem(nested_item) = nested {
-                        if let Some(child_entry) = nav_item(nested_item, catalog, index, nav_coords)
-                        {
+                        if let Some(child_entry) = nav_item(nested_item, context) {
                             entry.children.push(child_entry);
                         }
                     }
@@ -82,9 +79,7 @@ fn nav_item<'src>(
 fn fill_from_inlines(
     entry: &mut NavItem,
     inlines: &[InlineNode<'_>],
-    catalog: &ContentCatalog,
-    index: &SiteIndex,
-    nav_coords: &Coords,
+    context: &mut NavContext<'_>,
 ) {
     entry.text = inline_text(inlines).trim().to_string();
 
@@ -93,21 +88,36 @@ fn fill_from_inlines(
             match reference.variant {
                 RefVariant::Xref => {
                     let target = reference.target.as_ref();
-                    let path_part = target.split_once('#').map_or(target, |(p, _)| p);
-                    let file = ResourceRef::parse(path_part)
-                        .and_then(|r| catalog.resolve(&r, nav_coords, Family::Page));
-                    if let Some(file) = file {
-                        entry.url = file.url.clone();
+                    let (path_part, fragment) = match target.split_once('#') {
+                        Some((path, fragment)) => (path, Some(fragment)),
+                        None => (target, None),
+                    };
+                    let published = ResourceRef::parse(path_part)
+                        .and_then(|r| context.catalog.resolve(&r, context.coords, Family::Page))
+                        .and_then(|file| Some((file, file.url.as_deref()?)));
+                    if let Some((file, url)) = published {
+                        entry.url = Some(match fragment {
+                            Some(fragment) => format!("{url}#{fragment}"),
+                            None => url.to_string(),
+                        });
 
                         // An xref with no supplied text takes the target
                         // page's title.
                         if reference.children.is_empty() {
-                            if let Some(info) = index.get(&file.coords) {
+                            if let Some(info) = context.index.get(&file.coords) {
                                 if let Some(label) = &info.nav_text {
                                     entry.text = label.clone();
                                 }
                             }
                         }
+                    } else {
+                        context.unresolved.push(target.to_string());
+                    }
+
+                    // With no text and no title to take, the target names
+                    // the entry.
+                    if entry.text.is_empty() {
+                        entry.text = target.to_string();
                     }
                 }
                 RefVariant::Link => {

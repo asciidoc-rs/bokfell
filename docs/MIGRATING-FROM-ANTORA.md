@@ -19,6 +19,12 @@ at all.
 - **Resource IDs**: `version@component:module:family$path` references in
   xrefs and includes (`partial$note.adoc`, `example$config.yml`,
   `image::name.png[]` through the module's images family).
+- **Page attributes**: `page-version`, `page-component-version`,
+  `page-component-title`, `page-component-latest-version`, and the rest
+  of Antora's `page-component-*` attributes, plus `page-module`,
+  `page-relative-src-path`, `attachmentsdir`, `examplesdir`, and
+  `partialsdir`. The `page-origin-*` and `page-edit-url` attributes are
+  not set yet.
 - **Navigation**: `nav.adoc` files listed in `antora.yml`, rendered as
   nested lists.
 - **URL rules**: the `ROOT` component and module segments drop out of
@@ -74,6 +80,9 @@ tag patterns support `*` globs, `!` negation, and `HEAD`.
 - `edit_url`, per-component `start_page`, multiple `start_paths` on one
   source, git credential configuration, redirects, and sitemap
   generation (redirects and sitemap are on the roadmap — `PLAN.md` §10).
+- Resource IDs in **image targets** (`image::module:name.png[]`): only
+  paths within the page's own module resolve. The build warns about
+  the others, and about images it cannot find.
 - AsciiDoc constructs the `asciidoc-html5` renderer does not cover yet
   render as visible `<!-- unsupported -->` comments rather than silently
   disappearing.

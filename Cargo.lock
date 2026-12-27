@@ -317,6 +317,7 @@ dependencies = [
  "bokfell-coverage",
  "bokfell-diff",
  "bokfell-model",
+ "bokfell-search",
  "thiserror",
 ]
 

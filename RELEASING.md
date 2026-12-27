@@ -33,6 +33,6 @@ cargo publish -p bokfell-search     # no in-workspace dependencies
 cargo publish -p bokfell-aggregate  # depends on model
 cargo publish -p bokfell-coverage   # depends on model
 cargo publish -p bokfell-theme      # depends on model
-cargo publish -p bokfell-render     # depends on model, coverage, diff
+cargo publish -p bokfell-render     # depends on model, coverage, diff, search
 cargo publish -p bokfell            # the CLI; depends on all of the above
 ```

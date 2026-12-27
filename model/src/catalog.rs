@@ -103,6 +103,28 @@ impl Component {
         self.desc.asciidoc.attribute_seeds()
     }
 
+    /// The label this version is shown under: the explicit
+    /// `display_version`, else the version with any prerelease identifier
+    /// appended (`2.0 Beta`, `2.0-rc.1`), else `default`.
+    pub fn display_version(&self) -> String {
+        if let Some(label) = &self.desc.display_version {
+            return label.clone();
+        }
+        let prerelease = match &self.desc.prerelease {
+            Some(serde_norway::Value::String(s)) if !s.is_empty() => Some(s.as_str()),
+            _ => None,
+        };
+        match (self.desc.version.as_deref(), prerelease) {
+            (Some(version), Some(pre)) if pre.starts_with(['-', '.']) => {
+                format!("{version}{pre}")
+            }
+            (Some(version), Some(pre)) => format!("{version} {pre}"),
+            (Some(version), None) => version.to_string(),
+            (None, Some(pre)) => pre.to_string(),
+            (None, None) => "default".to_string(),
+        }
+    }
+
     /// Whether this component version is marked prerelease (`prerelease:`
     /// set to anything but `false`/`null` in `antora.yml`).
     pub fn is_prerelease(&self) -> bool {
@@ -457,7 +479,9 @@ impl ContentCatalog {
     /// family from `default_family`.
     ///
     /// A path starting with `./` resolves relative to the referencing
-    /// file's directory within its family.
+    /// file's directory within its family; any other path is relative to the
+    /// family root. `.` and `..` segments are then collapsed, never climbing
+    /// above the family root (Antora's rule).
     pub fn resolve(
         &self,
         reference: &ResourceRef,
@@ -477,7 +501,8 @@ impl ContentCatalog {
         // Without a component coordinate the reference stays within the
         // referencing version.
         let version = if let Some(v) = &reference.version {
-            Some(v.clone())
+            // `_` is the resource-ID spelling of "versionless".
+            (v != "_").then(|| v.clone())
         } else if reference.component.is_some() {
             self.latest_of(&component)?.desc.version.clone()
         } else {
@@ -489,14 +514,12 @@ impl ContentCatalog {
             .clone()
             .unwrap_or_else(|| from.module.clone());
 
-        let path = if let Some(rest) = reference.path.strip_prefix("./") {
-            match from.path.rsplit_once('/') {
-                Some((dir, _)) => format!("{dir}/{rest}"),
-                None => rest.to_string(),
-            }
-        } else {
-            reference.path.clone()
+        let base = match from.path.rsplit_once('/') {
+            Some((dir, _)) if reference.path.starts_with("./") => dir,
+            _ => "",
         };
+        let path = normalize_path(&format!("{base}/{}", reference.path));
+        let path = path.trim_start_matches("../").to_string();
 
         self.get(&Coords {
             component,
@@ -678,7 +701,82 @@ mod tests {
             .unwrap();
         assert_eq!(hit.coords.path, "sub/deep.adoc");
 
+        // `..` segments collapse, clamped at the family root.
+        for (target, path) in [
+            ("./../index.adoc", "index.adoc"),
+            ("../index.adoc", "index.adoc"),
+            ("sub/../sub/deep.adoc", "sub/deep.adoc"),
+            ("ROOT:./deep.adoc", "sub/deep.adoc"),
+        ] {
+            let hit = catalog
+                .resolve(
+                    &ResourceRef::parse(target).unwrap(),
+                    &from_deep,
+                    Family::Page,
+                )
+                .unwrap_or_else(|| panic!("{target} resolves"));
+            assert_eq!(hit.coords.path, path, "{target}");
+        }
+
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn display_versions() {
+        let label = |yaml: &str| {
+            Component {
+                desc: serde_norway::from_str(yaml).unwrap(),
+                roots: Vec::new(),
+            }
+            .display_version()
+        };
+        assert_eq!(label("name: a"), "default");
+        assert_eq!(label("{name: a, version: '2.0'}"), "2.0");
+        assert_eq!(label("{name: a, version: '2.0', prerelease: true}"), "2.0");
+        assert_eq!(
+            label("{name: a, version: '2.0', prerelease: Beta}"),
+            "2.0 Beta"
+        );
+        assert_eq!(
+            label("{name: a, version: '2.0', prerelease: -rc.1}"),
+            "2.0-rc.1"
+        );
+        assert_eq!(label("{name: a, prerelease: dev}"), "dev");
+        assert_eq!(
+            label("{name: a, version: '2.0', prerelease: Beta, display_version: Two}"),
+            "Two"
+        );
+    }
+
+    #[test]
+    fn versionless_coordinate_resolves() {
+        let base = std::env::temp_dir().join(format!("bokfell-blank-test-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        for (dir, version) in [("a", "~"), ("b", "'1.0'")] {
+            let root = base.join(dir);
+            std::fs::create_dir_all(root.join("modules/ROOT/pages")).unwrap();
+            std::fs::write(
+                root.join("antora.yml"),
+                format!("name: demo\nversion: {version}\n"),
+            )
+            .unwrap();
+            std::fs::write(root.join("modules/ROOT/pages/index.adoc"), "= Index\n").unwrap();
+        }
+        let mut catalog = ContentCatalog::new();
+        catalog.scan_source(&base.join("a")).unwrap();
+        catalog.scan_source(&base.join("b")).unwrap();
+
+        let from = Coords {
+            version: Some("1.0".to_string()),
+            ..coords("demo", "ROOT", Family::Page, "index.adoc")
+        };
+        for target in ["_@demo::index.adoc", "_@index.adoc"] {
+            let hit = catalog
+                .resolve(&ResourceRef::parse(target).unwrap(), &from, Family::Page)
+                .unwrap_or_else(|| panic!("{target} resolves"));
+            assert_eq!(hit.coords.version, None, "{target}");
+        }
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

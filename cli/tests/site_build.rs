@@ -171,6 +171,122 @@ fn builds_a_cross_referenced_site() {
 }
 
 #[test]
+fn resolves_antora_links_and_attributes() {
+    let base = std::env::temp_dir().join(format!("bokfell-e2e-links-{}", std::process::id()));
+    std::fs::remove_dir_all(&base).ok();
+    for (dir, version, title) in [("v1", "1.0", "Old Title"), ("v2", "2.0", "New Title")] {
+        let root = base.join(dir);
+        write(
+            &root.join("antora.yml"),
+            &format!(
+                "name: demo\ntitle: {title}\nversion: '{version}'\n\
+                 nav:\n- modules/ROOT/nav.adoc\n"
+            ),
+        );
+        write(
+            &root.join("modules/ROOT/nav.adoc"),
+            "* xref:sub/page.adoc#part[Part & (C) &#167; {amp} *bold*]\n* xref:gone.adoc[]\n\
+             * xref:q.adoc[]\n* xref:n.adoc[]\n",
+        );
+        write(
+            &root.join("modules/ROOT/pages/sub/page.adoc"),
+            "= Page\n\n\
+             version={page-version},{page-component-version},{page-component-display-version}\n\n\
+             latest={page-component-latest-version} title={page-component-title}\n\n\
+             ifdef::page-component-version-is-latest[is the latest]\n\n\
+             path={page-relative-src-path}\n\n\
+             link:{attachmentsdir}/data.zip[Data]\n\n\
+             include::{partialsdir}/note.adoc[]\n\n\
+             xref:attachment$data.zip[]\n\n\
+             xref:missing.adoc[] xref:missing.adoc[again] xref:other:page.adoc#x[Other]\n\n\
+             <<part>> <<#part>> xref:sub/page.adoc#part[self] xref:./../sub/page.adoc[up]\n\n\
+             xref:_private.adoc[private] xref:q.adoc[]\n\n\
+             image::here.png[]\n\nimage:nope.png[] image:other:nope.png[]\n\n\
+             image::ROOT:here.png[]\n\nimage::https://example.org/a.png[]\n\n\
+             [#part]\n== Part\n\nText.\n",
+        );
+        write(
+            &root.join("modules/ROOT/pages/q.adoc"),
+            "= Q & ``A``s\n\nText.\n",
+        );
+        write(
+            &root.join("modules/ROOT/pages/n.adoc"),
+            "= N\n:navtitle: Nuts & Bolts\n\nText.\n",
+        );
+        write(&root.join("modules/ROOT/pages/_private.adoc"), "= Hidden\n");
+        write(&root.join("modules/ROOT/partials/note.adoc"), "A note.\n");
+        write(&root.join("modules/ROOT/attachments/data.zip"), "zip");
+        write(&root.join("modules/ROOT/images/here.png"), "png");
+    }
+
+    let mut catalog = ContentCatalog::new();
+    catalog.scan_source(&base.join("v1")).unwrap();
+    catalog.scan_source(&base.join("v2")).unwrap();
+    let site = Pipeline::new(catalog, Vec::new()).render_site().unwrap();
+    let page = |url: &str| site.pages.iter().find(|p| p.url == url).unwrap();
+    let old = page("demo/1.0/sub/page.html");
+    let new = page("demo/2.0/sub/page.html");
+
+    for expected in [
+        "version=1.0,1.0,1.0",
+        // The component's title is its latest version's.
+        "latest=2.0 title=New Title",
+        "path=sub/page.adoc",
+        "<a href=\"../_attachments/data.zip\">Data</a>",
+        "A note.",
+        "<a href=\"../_attachments/data.zip\">attachment$data.zip</a>",
+        "<a href=\"page.html\">up</a>",
+    ] {
+        assert!(
+            old.contents.contains(expected),
+            "{expected}: {}",
+            old.contents
+        );
+    }
+    assert!(!old.contents.contains("is the latest"));
+    assert!(new.contents.contains("is the latest"));
+
+    // Each broken target is reported once; in-page ones are not broken.
+    assert_eq!(
+        old.warnings,
+        [
+            "image not found: nope.png",
+            "image not found: other:nope.png",
+            "image resource IDs are not supported yet: ROOT:here.png",
+            "unresolved reference: missing.adoc",
+            "unresolved reference: other:page.adoc#x",
+            "unresolved reference: _private.adoc",
+        ]
+    );
+
+    let (_, nav) = &site.navs[0];
+    assert_eq!(
+        nav.items[0].url.as_deref(),
+        Some("demo/1.0/sub/page.html#part")
+    );
+    // Labels and titles are plain text; the theme escapes them.
+    assert_eq!(nav.items[0].text, "Part & © § & bold");
+    assert_eq!(nav.items[2].text, "Q & As");
+    assert_eq!(nav.items[3].text, "Nuts & Bolts");
+    let q = page("demo/1.0/q.html");
+    assert_eq!(q.title_text.as_deref(), Some("Q & As"));
+    assert!(old
+        .contents
+        .contains("<a href=\"../q.html\">Q &amp; <code>A</code>s</a>"));
+    assert_eq!(nav.items[1].text, "gone.adoc");
+    assert_eq!(nav.items[1].url, None);
+    assert_eq!(
+        site.nav_warnings,
+        [
+            "1.0@demo:ROOT:nav$modules/ROOT/nav.adoc: unresolved reference: gone.adoc",
+            "2.0@demo:ROOT:nav$modules/ROOT/nav.adoc: unresolved reference: gone.adoc",
+        ]
+    );
+
+    std::fs::remove_dir_all(&base).ok();
+}
+
+#[test]
 fn assembles_a_component_version_from_two_sources() {
     let first = fixture_root("distributed-a");
     let second = std::env::temp_dir().join(format!("bokfell-e2e-dist-b-{}", std::process::id()));

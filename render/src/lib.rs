@@ -30,7 +30,7 @@ pub use blockmap::client_selector as overlay_client_selector;
 use bokfell_coverage::{CoverageDatabase, CoverageScope, MeasuredPage, PageCoverage, SpecBlock};
 use bokfell_diff::{diff_blocks, BlockChange};
 use bokfell_model::{
-    relative_url, Component, ContentCatalog, Coords, Family, NavTree, VirtualFile,
+    relative_url, Component, ContentCatalog, Coords, Family, NavTree, ResourceRef, VirtualFile,
 };
 pub use resolver::{PageInfo, PageResolver, SiteIndex};
 
@@ -149,6 +149,9 @@ pub struct RenderedSite {
     /// One navigation tree per component *version*, in catalog order,
     /// keyed by `(component name, version)`.
     pub navs: Vec<((String, Option<String>), NavTree)>,
+    /// Human-readable warnings about the navigation files, each naming its
+    /// file.
+    pub nav_warnings: Vec<String>,
 }
 
 /// The render pipeline over one content catalog.
@@ -311,6 +314,11 @@ impl Pipeline {
                     .push(format!("unresolved reference: {}", warning.target));
             }
 
+            for target in page_resolver.into_unresolved() {
+                page.warnings
+                    .push(format!("unresolved reference: {target}"));
+            }
+
             let contents = asciidoc_html5::convert_document(&page.document);
             let coverage = self.page_coverage(page);
             let overlay = blockmap::overlay_blocks(&page.document);
@@ -333,15 +341,20 @@ impl Pipeline {
 
         // Navigation trees, one per component version.
         let mut navs = Vec::new();
+        let mut nav_warnings = Vec::new();
         for component in self.catalog.components() {
-            let tree = self.build_nav(component, &index)?;
+            let tree = self.build_nav(component, &index, &mut nav_warnings)?;
             navs.push((
                 (component.desc.name.clone(), component.desc.version.clone()),
                 tree,
             ));
         }
 
-        Ok(RenderedSite { pages, navs })
+        Ok(RenderedSite {
+            pages,
+            navs,
+            nav_warnings,
+        })
     }
 
     fn parse_page(&self, file: &VirtualFile) -> Result<ParsedPage, RenderError> {
@@ -361,11 +374,12 @@ impl Pipeline {
 
         // Debug and Info entries are diagnostics a host suppresses by default
         // (an absent `opts=optional` include, say), not problems.
-        let warnings = document
+        let mut warnings = document
             .warnings()
             .filter(|w| w.severity >= WarningSeverity::Warning)
             .map(|w| format!("{w:?}"))
             .collect::<Vec<_>>();
+        self.check_images(&document, &file.coords, &mut warnings);
 
         Ok(ParsedPage {
             coords: file.coords.clone(),
@@ -375,6 +389,36 @@ impl Pipeline {
             document,
             warnings,
         })
+    }
+
+    /// Warns, once per target, about each image that will not show: one the
+    /// catalog does not hold, or one that can only be reached through the
+    /// catalog (`module:pic.png`, `./pic.png`), because `asciidoc-html5`
+    /// joins every target to `imagesdir`
+    /// (<https://github.com/asciidoc-rs/asciidoc-html5/issues/496>).
+    fn check_images(
+        &self,
+        document: &asciidoc_html5::Document,
+        from: &Coords,
+        warnings: &mut Vec<String>,
+    ) {
+        let mut seen = std::collections::HashSet::new();
+        for image in document.catalog().images() {
+            let target = image.target.as_str();
+            if target.contains("://") || target.starts_with("data:") || !seen.insert(target) {
+                continue;
+            }
+            let published = ResourceRef::parse(target)
+                .and_then(|r| self.catalog.resolve(&r, from, Family::Image))
+                .is_some_and(|file| file.url.is_some());
+            if !published {
+                warnings.push(format!("image not found: {target}"));
+            } else if target.contains([':', '@', '$']) || target.starts_with("./") {
+                warnings.push(format!(
+                    "image resource IDs are not supported yet: {target}"
+                ));
+            }
+        }
     }
 
     /// Builds the load/convert options for one source file: safe mode,
@@ -403,6 +447,7 @@ impl Pipeline {
             .input_file(&file.src_path)
             .include_file_handler(include_handler)
             .standalone(false)
+            .catalog_assets(true)
             .source_locations(true);
 
         // Site-wide attributes, then the component's (later wins).
@@ -413,24 +458,56 @@ impl Pipeline {
             }
         }
 
-        // Page context attributes (Antora's page-* family).
+        // Page context attributes (Antora's page-* family). A versionless
+        // component version has an empty version, and the component's title
+        // is that of its latest version.
+        let latest = self
+            .catalog
+            .latest_of(&component.desc.name)
+            .unwrap_or(component);
+        let version = component.desc.version.as_deref().unwrap_or_default();
         options = options
             .attribute("page-component-name", &component.desc.name)
-            .attribute("page-component-title", component.desc.title())
-            .attribute("page-module", &file.coords.module);
+            .attribute("page-component-version", version)
+            .attribute("page-version", version)
+            .attribute("page-component-title", latest.desc.title())
+            .attribute(
+                "page-component-display-version",
+                component.display_version(),
+            )
+            .attribute(
+                "page-component-latest-version",
+                latest.desc.version.as_deref().unwrap_or_default(),
+            )
+            .attribute("page-module", &file.coords.module)
+            .attribute("examplesdir", "example$")
+            .attribute("partialsdir", "partial$");
+        if latest.desc.version == component.desc.version {
+            options = options.attribute("page-component-version-is-latest", "");
+        }
 
-        // `imagesdir` points at the module's published `_images/` directory,
-        // relative to the page, so `image::name.png[]` resolves in place.
+        // `imagesdir` and `attachmentsdir` point at the module's published
+        // `_images/` and `_attachments/` directories, relative to the page,
+        // so `image::name.png[]` and `link:{attachmentsdir}/name.zip[]`
+        // resolve in place.
         if let Some(url) = page_url {
-            if let Some(imagesdir) = imagesdir_for(url, &file.coords) {
-                options = options.attribute("imagesdir", imagesdir);
+            options = options.attribute("page-relative-src-path", &file.coords.path);
+            for (name, segment) in [("imagesdir", "_images"), ("attachmentsdir", "_attachments")] {
+                if let Some(dir) = resource_dir_for(url, &file.coords, segment) {
+                    options = options.attribute(name, dir);
+                }
             }
         }
 
         options
     }
 
-    fn build_nav(&self, component: &Component, index: &SiteIndex) -> Result<NavTree, RenderError> {
+    fn build_nav(
+        &self,
+        component: &Component,
+        index: &SiteIndex,
+        warnings: &mut Vec<String>,
+    ) -> Result<NavTree, RenderError> {
         let mut tree = NavTree::default();
 
         let nav_files: Vec<VirtualFile> = self
@@ -463,7 +540,19 @@ impl Pipeline {
                 path: String::new(),
             };
 
-            navbuild::extend_tree(&mut tree, &document, &self.catalog, index, &nav_coords);
+            let mut context = navbuild::NavContext {
+                catalog: &self.catalog,
+                index,
+                coords: &nav_coords,
+                unresolved: Vec::new(),
+            };
+            navbuild::extend_tree(&mut tree, &document, &mut context);
+            warnings.extend(
+                context
+                    .unresolved
+                    .iter()
+                    .map(|target| format!("{}: unresolved reference: {target}", file.coords)),
+            );
         }
 
         Ok(tree)
@@ -548,12 +637,7 @@ impl Pipeline {
                     .iter()
                     .position(|c| c.desc.version == page.coords.version)?;
                 let previous = versions.get(position + 1)?;
-                let label = previous
-                    .desc
-                    .display_version
-                    .clone()
-                    .or_else(|| previous.desc.version.clone())
-                    .unwrap_or_else(|| "default".to_string());
+                let label = previous.display_version();
 
                 let base_coords = Coords {
                     version: previous.desc.version.clone(),
@@ -678,17 +762,15 @@ impl Pipeline {
     }
 }
 
-/// The `imagesdir` seed for a page: the relative path from the page's URL
-/// to its module's published `_images/` directory.
-fn imagesdir_for(page_url: &str, coords: &Coords) -> Option<String> {
+/// The `imagesdir` or `attachmentsdir` seed for a page: the relative path
+/// from the page's URL to its module's published `segment` directory.
+fn resource_dir_for(page_url: &str, coords: &Coords, segment: &str) -> Option<String> {
     let page_rel_html = coords
         .path
         .strip_suffix(".adoc")
         .map(|stem| format!("{stem}.html"))?;
     let module_base = page_url.strip_suffix(&page_rel_html)?;
-    let images_url = format!("{module_base}_images");
-
-    let probe = relative_url(page_url, &format!("{images_url}/_probe"));
+    let probe = relative_url(page_url, &format!("{module_base}{segment}/_probe"));
     probe
         .strip_suffix("/_probe")
         .map(str::to_string)
@@ -710,17 +792,28 @@ mod tests {
     }
 
     #[test]
-    fn imagesdir_relative_to_page_depth() {
+    fn resource_dirs_relative_to_page_depth() {
         assert_eq!(
-            imagesdir_for("html5/index.html", &coords("ROOT", "index.adoc")).as_deref(),
+            resource_dir_for("html5/index.html", &coords("ROOT", "index.adoc"), "_images")
+                .as_deref(),
             Some("_images")
         );
         assert_eq!(
-            imagesdir_for("html5/api/options.html", &coords("api", "options.adoc")).as_deref(),
+            resource_dir_for(
+                "html5/api/options.html",
+                &coords("api", "options.adoc"),
+                "_images"
+            )
+            .as_deref(),
             Some("_images")
         );
         assert_eq!(
-            imagesdir_for("html5/sub/deep.html", &coords("ROOT", "sub/deep.adoc")).as_deref(),
+            resource_dir_for(
+                "html5/sub/deep.html",
+                &coords("ROOT", "sub/deep.adoc"),
+                "_images"
+            )
+            .as_deref(),
             Some("../_images")
         );
     }

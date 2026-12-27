@@ -300,7 +300,7 @@ fn push_text(out: &mut String, text: &str) {
 
 /// Decodes the five XML escapes plus numeric character references
 /// (`&#8217;`, `&#x2019;`) — the only entity forms the renderer emits.
-fn decode_entities(text: &str) -> String {
+pub fn decode_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(amp) = rest.find('&') {

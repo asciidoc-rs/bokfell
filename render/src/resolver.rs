@@ -7,7 +7,7 @@
 //! path-bearing targets (`page.adoc#frag`, `module:page.adoc`, …) through
 //! the content catalog to relative URLs.
 
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap};
 
 use asciidoc_parser::{
     document::{Document, InterpretedValue, RefEntry},
@@ -22,10 +22,11 @@ use bokfell_model::{relative_url, ContentCatalog, Coords, Family, ResourceRef};
 pub struct PageInfo {
     /// Site-root-relative URL.
     pub url: String,
-    /// The page's title as plain text (for `<title>`, nav labels, and
-    /// default xref text).
+    /// The page's title as plain text, not HTML-escaped (for `<title>` and
+    /// nav labels).
     pub title_text: Option<String>,
-    /// The page's title as rendered inline HTML.
+    /// The page's title as rendered inline HTML (also the default xref
+    /// text).
     pub title_html: Option<String>,
     /// The page's navigation label: its `navtitle` attribute when set,
     /// else the plain title (Antora's rule for empty xref text in nav).
@@ -50,9 +51,11 @@ impl PageInfo {
             refs.insert(id.to_string(), entry.clone());
         }
 
-        let title_text = document.doctitle_sanitized();
+        let title_text = document
+            .doctitle_sanitized()
+            .map(|title| bokfell_search::decode_entities(&title));
         let nav_text = match &*document.attribute_value("navtitle") {
-            InterpretedValue::Value(v) => Some(v.clone()),
+            InterpretedValue::Value(v) => Some(bokfell_search::decode_entities(v)),
             _ => title_text.clone(),
         };
 
@@ -100,6 +103,7 @@ pub struct PageResolver<'a> {
     site: &'a SiteIndex,
     from: Coords,
     own: &'a PageInfo,
+    unresolved: RefCell<Vec<String>>,
 }
 
 impl<'a> PageResolver<'a> {
@@ -115,6 +119,27 @@ impl<'a> PageResolver<'a> {
             site,
             from,
             own,
+            unresolved: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// The path-bearing targets the catalog could not resolve, each once, in
+    /// the order they were met. The parser reports only unresolved in-page
+    /// targets: it takes a path-bearing one to have the destination it
+    /// derived from the path.
+    pub fn into_unresolved(self) -> Vec<String> {
+        self.unresolved.into_inner()
+    }
+
+    /// Records a target that names a document the catalog does not hold.
+    fn report_unresolved(&self, target: &str) {
+        // `#` and `#id` name this page, not another document.
+        if target.starts_with('#') {
+            return;
+        }
+        let mut unresolved = self.unresolved.borrow_mut();
+        if !unresolved.iter().any(|t| t == target) {
+            unresolved.push(target.to_string());
         }
     }
 
@@ -140,8 +165,12 @@ impl<'a> PageResolver<'a> {
             }
         }
 
-        let text = target_info.and_then(|info| info.title_text.clone());
-        Some(ResolvedReference::new(href, text))
+        // A target without a title (an attachment, say) is named by its
+        // resource ID.
+        let text = target_info
+            .and_then(|info| info.title_html.clone())
+            .unwrap_or_else(|| target.to_string());
+        Some(ResolvedReference::new(href, Some(text)))
     }
 }
 
@@ -150,9 +179,13 @@ impl ReferenceResolver for PageResolver<'_> {
         // A target the parser derived a document destination for is a
         // path-bearing reference — ours to resolve through the catalog. A
         // catalog miss returns `None`, falling back to the parser's derived
-        // destination plus its unresolved-reference warning.
+        // destination, and is ours to report.
         if context.derived.is_some() {
-            return self.resolve_path_target(context.target);
+            let resolved = self.resolve_path_target(context.target);
+            if resolved.is_none() {
+                self.report_unresolved(context.target);
+            }
+            return resolved;
         }
 
         // Otherwise mirror the parser's own single-document resolution

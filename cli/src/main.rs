@@ -403,6 +403,9 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
 
     let mut files: SiteFiles = Vec::new();
 
+    for warning in &rendered.nav_warnings {
+        eprintln!("warning: {warning}");
+    }
     for page in &rendered.pages {
         for warning in &page.warnings {
             eprintln!("warning: {}: {warning}", page.coords);
@@ -423,12 +426,7 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             .versions_of_resource(&page.coords)
             .into_iter()
             .map(|(component, file)| VersionLink {
-                label: component
-                    .desc
-                    .display_version
-                    .clone()
-                    .or_else(|| component.desc.version.clone())
-                    .unwrap_or_else(|| "default".to_string()),
+                label: component.display_version(),
                 url: file.and_then(|f| f.url.clone()),
                 current: component.desc.version == page.coords.version,
             })
