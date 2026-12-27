@@ -58,6 +58,25 @@ runtime:                             runtime:
 Local directories use `- path: ../repo/docs` instead of `url`. Branch and
 tag patterns support `*` globs, `!` negation, and `HEAD`.
 
+## Failing the build on warnings
+
+By default, `bokfell build` exits 0 when it reports only warnings, such
+as a broken xref, a missing include, or an image it cannot find. To
+reject those in CI, use the same option as in Antora:
+
+```sh
+bokfell build --log-failure-level=warn
+```
+
+As in Antora, the build reports every warning and writes the site before
+it exits non-zero. Two things differ:
+
+- The levels are `warn` and `error` (the default). Bokfell's errors
+  always fail the build, so there is no `fatal` or `none`.
+- It is a command-line option only. The playbook key
+  `runtime.log.failure_level` and the `ANTORA_LOG_FAILURE_LEVEL`
+  environment variable have no equivalent.
+
 ## What Bokfell adds
 
 - `version_from_ref: true` derives a source's component version from the
