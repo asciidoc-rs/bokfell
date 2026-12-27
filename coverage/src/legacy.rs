@@ -15,6 +15,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
+    sync::Arc,
 };
 
 use bokfell_model::Coords;
@@ -151,8 +152,8 @@ impl CoverageData {
 /// each other.
 #[derive(Debug, Default)]
 pub struct CoverageScope {
-    /// The source's merged coverage data.
-    pub data: CoverageData,
+    /// The source's merged coverage data, which its scopes share.
+    pub data: Arc<CoverageData>,
     /// The path prefix the source's coverage keys start with.
     pub prefix: String,
     /// The `(component name, version)` keys this coverage applies to.

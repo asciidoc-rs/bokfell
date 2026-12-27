@@ -12,7 +12,7 @@ mod sitemap;
 
 use std::{
     net::SocketAddr,
-    path::{Path, PathBuf},
+    path::{Component as PathComponent, Path, PathBuf},
     sync::Arc,
 };
 
@@ -344,13 +344,14 @@ fn load_site(playbook_path: &Path, fetch: bool) -> anyhow::Result<LoadedSite> {
             for file in &source.coverage {
                 data.load(&playbook.resolve_path(file))?;
             }
+            let data = Arc::new(data);
             if source.start_paths.is_some() && source.coverage_prefix.is_none() {
                 // Each root has a prefix of its own.
                 let first = roots.len() - contributed.len();
                 for root in &roots[first..] {
                     let (_, start_path) = root.git.as_ref().expect("start paths are git-only");
                     coverage_scopes.push(CoverageScope {
-                        data: data.clone(),
+                        data: Arc::clone(&data),
                         prefix: start_path.clone(),
                         components: vec![root.component.clone()],
                     });
@@ -1461,7 +1462,15 @@ fn dashboard_cells(counts: &StateCounts) -> String {
     )
 }
 
+/// Writes the file at `url`, which must stay inside `out_dir`: URLs hold
+/// names that the content sources choose.
 fn write_output(out_dir: &Path, url: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let is_inside = Path::new(url)
+        .components()
+        .all(|part| matches!(part, PathComponent::Normal(_)));
+    if !is_inside {
+        bail!("refusing to write outside the output directory: {url}");
+    }
     let path = out_dir.join(url);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -2045,6 +2054,22 @@ mod tests {
         std::fs::remove_dir_all(&base).ok();
     }
 
+    /// A component's name or version can't lead out of the output directory.
+    #[test]
+    fn writes_only_inside_the_output_directory() {
+        let base = std::env::temp_dir().join(format!("bokfell-inside-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        let out = base.join("out");
+        write_output(&out, "a/b.html", b"x").unwrap();
+        for url in ["../b.html", "a/../../b.html", "/b.html"] {
+            let error = write_output(&out, url, b"x").unwrap_err().to_string();
+            assert!(error.contains("outside the output directory"), "{error}");
+        }
+        assert!(out.join("a/b.html").exists());
+        assert!(!base.join("b.html").exists());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
     /// Problems with aliases and start pages that only lose a redirect are
     /// warnings.
     #[test]
@@ -2057,7 +2082,8 @@ mod tests {
         );
         write(
             &base.join("modules/ROOT/pages/a.adoc"),
-            "= A\n:page-aliases: image$x.png, dir/, _hidden.adoc, b\n",
+            "= A\n:page-aliases: image$x.png, dir/, _hidden.adoc, ..::out.adoc, \
+             ..@out.adoc, x/../..:out.adoc, ..\\out.adoc, ../b\n",
         );
         let mut catalog = ContentCatalog::new();
         catalog.scan_source(&base).unwrap();
@@ -2072,6 +2098,10 @@ mod tests {
                 "invalid page alias: image$x.png",
                 "invalid page alias: dir/",
                 "invalid page alias: _hidden.adoc",
+                "invalid page alias: ..::out.adoc",
+                "invalid page alias: ..@out.adoc",
+                "invalid page alias: x/../..:out.adoc",
+                "invalid page alias: ..\\out.adoc",
             ]
         );
         assert_eq!(site.aliases.len(), 1);

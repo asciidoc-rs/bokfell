@@ -22,6 +22,7 @@ mod navbuild;
 mod resolver;
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -177,17 +178,15 @@ pub struct RenderedSite {
     pub aliases: Vec<PageAlias>,
     /// Human-readable warnings about the component versions' start pages.
     pub start_page_warnings: Vec<String>,
+    /// The position in `pages` that each page's or alias's coordinates lead
+    /// to.
+    positions: HashMap<Coords, usize>,
 }
 
 impl RenderedSite {
     /// The page at `coords`, or the one an alias there leads to.
     pub fn page(&self, coords: &Coords) -> Option<&RenderedPage> {
-        let coords = self
-            .aliases
-            .iter()
-            .find(|alias| alias.coords == *coords)
-            .map_or(coords, |alias| &alias.target);
-        self.pages.iter().find(|page| page.coords == *coords)
+        self.positions.get(coords).map(|&i| &self.pages[i])
     }
 }
 
@@ -417,12 +416,23 @@ impl Pipeline {
             ));
         }
 
+        let aliases = index.into_aliases();
+        let mut positions: HashMap<Coords, usize> = pages
+            .iter()
+            .enumerate()
+            .map(|(i, page)| (page.coords.clone(), i))
+            .collect();
+        for alias in &aliases {
+            positions.insert(alias.coords.clone(), positions[&alias.target]);
+        }
+
         Ok(RenderedSite {
             pages,
             navs,
             nav_warnings,
-            aliases: index.into_aliases(),
+            aliases,
             start_page_warnings,
+            positions,
         })
     }
 

@@ -79,7 +79,7 @@ pub(crate) fn register_page_aliases(
     let aliases = plain_attribute(document, "page-aliases").unwrap_or_default();
     for spec in aliases.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let coords = ResourceRef::parse(spec)
-            .filter(|r| !r.path.is_empty() && !r.path.ends_with('/'))
+            .filter(stays_in_site)
             .map(|r| catalog.resolve_coords(&r, page, Family::Page))
             .map(|mut coords| {
                 if !coords.path.ends_with(".adoc") {
@@ -94,6 +94,17 @@ pub(crate) fn register_page_aliases(
         }
     }
     Ok(warnings)
+}
+
+/// Whether an alias's ID leads to a file below the site's root, whatever
+/// the platform. (Resolving the ID drops any `../` its path starts with.)
+fn stays_in_site(alias: &ResourceRef) -> bool {
+    let is_segment = |s: &str| !s.contains(['/', '\\']) && !matches!(s, "." | "..");
+    let coordinates = [&alias.component, &alias.version, &alias.module];
+    coordinates.into_iter().flatten().all(|s| is_segment(s))
+        && !alias.path.is_empty()
+        && !alias.path.ends_with('/')
+        && !alias.path.contains('\\')
 }
 
 fn register(
