@@ -487,7 +487,7 @@ Ordered to dogfood early and keep every milestone shippable:
 
 - **M0 — Bootstrap.** New repo, workspace skeleton, CI mirroring
   `asciidoc-html5`'s conventions (fmt/clippy/test gates, conventional
-  commits; release tooling to follow), MSRV aligned with `asciidoc-parser`.
+  commits), MSRV aligned with `asciidoc-parser`.
   *Done — this repository.*
 - **M1 — Single-component build.** Local-directory source → ContentCatalog →
   deferred parse + site-wide xref resolution → embedded render → default
@@ -599,8 +599,11 @@ Ordered to dogfood early and keep every milestone shippable:
   land on the matching section; section results show their parent page
   for context. Page navigation done (2026-12-27): breadcrumbs, previous and
   next links (`page-pagination`), and on-page contents in the default theme.
-  Still inside M7's umbrella: the actual `cargo publish`
-  run (a maintainer act needing a crates.io token).*
+  Release automation done (2026-12-27): release-plz
+  keeps a release PR with the changelog, and merging it publishes through
+  crates.io trusted publishing (`RELEASING.md`). Still inside M7's umbrella:
+  the first `cargo publish` of each crate, which trusted publishing can't do
+  (a maintainer act needing a crates.io token).*
 
 Coverage (M4) deliberately precedes diff (M5): its data pipeline is simpler,
 the `sdd` seed exists, and it exercises the source-map plumbing diff also
