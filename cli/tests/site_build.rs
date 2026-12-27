@@ -2,7 +2,7 @@
 //! catalog → render → theme, and the composed pages carry resolved
 //! cross-references, includes, navigation, and assets.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use bokfell_coverage::{BlockState, CoverageData, CoverageScope};
 use bokfell_model::{ContentCatalog, Family};
@@ -410,12 +410,12 @@ fn projects_coverage_onto_rendered_blocks() {
 
     let pipeline = Pipeline::new(catalog, Vec::new()).with_coverage(vec![
         CoverageScope {
-            data: foreign,
+            data: Arc::new(foreign),
             prefix: "docs".to_string(),
             components: vec![("other".to_string(), Some("2.0".to_string()))],
         },
         CoverageScope {
-            data: coverage,
+            data: Arc::new(coverage),
             prefix: "docs".to_string(),
             components: vec![key],
         },

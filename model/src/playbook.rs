@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::{descriptor::AsciiDocConfig, origin::EditUrl, site_url::SiteUrl};
 
@@ -122,6 +122,13 @@ pub struct SourceConfig {
     /// root). Only meaningful with `url`.
     #[serde(default)]
     pub start_path: String,
+
+    /// Several content roots within the repository, in place of
+    /// `start_path`: a list, or a string separated by a comma and a space.
+    /// An entry can use `*` (within a path segment) and `{a,b}`, and `!`
+    /// drops earlier matches. Only meaningful with `url`.
+    #[serde(default, deserialize_with = "start_paths")]
+    pub start_paths: Option<Vec<String>>,
 
     /// Derive each matched ref's component version from the ref name
     /// instead of `antora.yml` (needed when several refs carry the same
@@ -351,6 +358,30 @@ impl Playbook {
     }
 }
 
+/// Reads `start_paths`, which can be a list or one string.
+fn start_paths<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stated {
+        List(Vec<String>),
+        Text(String),
+    }
+
+    // Only a comma followed by a space separates entries: `{a,b}` is one.
+    Ok(
+        Option::<Stated>::deserialize(deserializer)?.map(|stated| match stated {
+            Stated::List(list) => list,
+            Stated::Text(text) => text
+                .split(", ")
+                .map(|entry| entry.trim().to_string())
+                .filter(|entry| !entry.is_empty())
+                .collect(),
+        }),
+    )
+}
+
 impl SourceConfig {
     /// Whether this source is a git source (`url`) rather than a plain
     /// directory (`path`).
@@ -384,6 +415,15 @@ impl SourceConfig {
         match (&self.path, &self.url) {
             (Some(_), Some(_)) => Err("a content source cannot set both `path` and `url`".into()),
             (None, None) => Err("a content source needs `path` or `url`".into()),
+            (Some(_), None) if self.start_paths.is_some() => {
+                Err("a content source with `path` cannot set `start_paths`".into())
+            }
+            _ if self.start_paths.is_some() && !self.start_path.is_empty() => {
+                Err("a content source cannot set both `start_path` and `start_paths`".into())
+            }
+            _ if self.start_paths.as_ref().is_some_and(Vec::is_empty) => {
+                Err("`start_paths` of a content source cannot be empty".into())
+            }
             _ => Ok(()),
         }
     }
@@ -561,6 +601,30 @@ mod tests {
             .contains("cannot set both"));
         entry(Some("x"), None).validate().unwrap();
         entry(None, Some("y")).validate().unwrap();
+    }
+
+    #[test]
+    fn parses_start_paths() {
+        let source = |keys: &str| -> SourceConfig {
+            serde_norway::from_str(&format!("{{{keys}}}")).unwrap()
+        };
+        for keys in [
+            "url: r, start_paths: [docs, '{a,b}/*', '!a/x']",
+            "url: r, start_paths: 'docs, {a,b}/*, !a/x'",
+        ] {
+            let source = source(keys);
+            source.validate().unwrap();
+            assert_eq!(source.start_paths.unwrap(), ["docs", "{a,b}/*", "!a/x"]);
+        }
+        assert_eq!(source("url: r").start_paths, None);
+        for keys in [
+            "path: p, start_paths: [a]",
+            "url: r, start_path: a, start_paths: [b]",
+            "url: r, start_paths: []",
+            "url: r, start_paths: ''",
+        ] {
+            assert!(source(keys).validate().is_err(), "{keys}");
+        }
     }
 
     #[test]

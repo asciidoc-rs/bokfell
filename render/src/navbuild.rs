@@ -10,7 +10,7 @@ use asciidoc_parser::{
     inlines::{InlineNode, RefVariant},
     Document,
 };
-use bokfell_model::{ContentCatalog, Coords, Family, NavItem, NavTree, ResourceRef};
+use bokfell_model::{ContentCatalog, Coords, NavItem, NavTree, ResourceRef};
 
 use crate::{inline_text::inline_text, resolver::SiteIndex};
 
@@ -93,7 +93,7 @@ fn fill_from_inlines(
                         None => (target, None),
                     };
                     let published = ResourceRef::parse(path_part)
-                        .and_then(|r| context.catalog.resolve(&r, context.coords, Family::Page))
+                        .and_then(|r| context.index.resolve(context.catalog, &r, context.coords))
                         .and_then(|file| Some((file, file.url.as_deref()?)));
                     if let Some((file, url)) = published {
                         entry.url = Some(match fragment {

@@ -8,6 +8,7 @@ fn main() {
         branches: vec!["HEAD".to_string()],
         tags: vec!["asciidoc-html5-v0.2.1".to_string()],
         start_path: "docs".to_string(),
+        start_paths: Vec::new(),
         version_from_ref: true,
     };
     match aggregator.collect(&source) {

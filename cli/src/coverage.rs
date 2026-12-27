@@ -260,6 +260,7 @@ pub fn scan(
                     branches: Vec::new(),
                     tags: Vec::new(),
                     start_path: start_path.to_string(),
+                    start_paths: Vec::new(),
                     version_from_ref: false,
                 };
                 let mut collected = aggregator.collect_ref(&source, reference)?;
@@ -278,6 +279,7 @@ pub fn scan(
                     branches: Vec::new(),
                     tags: Vec::new(),
                     start_path: String::new(),
+                    start_paths: Vec::new(),
                     version_from_ref: false,
                 };
                 let mut krate = None;

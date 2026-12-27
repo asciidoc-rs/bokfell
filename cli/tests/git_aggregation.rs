@@ -79,6 +79,7 @@ fn aggregates_branch_and_tag_as_versions() {
         branches: vec!["main".to_string()],
         tags: vec!["v*".to_string()],
         start_path: "docs".to_string(),
+        start_paths: Vec::new(),
         version_from_ref: true,
     };
     let roots = aggregator.collect(&source).unwrap();
@@ -199,6 +200,7 @@ fn aggregates_branch_and_tag_as_versions() {
         .collect(&GitSource {
             branches: Vec::new(),
             tags: vec!["v1.0.0".to_string()],
+            start_paths: Vec::new(),
             version_from_ref: false,
             ..source.clone()
         })
@@ -349,6 +351,61 @@ fn aggregates_branch_and_tag_as_versions() {
     );
     assert!(info.head.is_some_and(|h| h.len() == 40), "head commit id");
     assert!(local_repo_info(&base).is_none());
+
+    std::fs::remove_dir_all(&base).ok();
+}
+
+#[test]
+fn aggregates_several_start_paths() {
+    let base = std::env::temp_dir().join(format!("bokfell-start-paths-{}", std::process::id()));
+    let repo = base.join("repo");
+    std::fs::remove_dir_all(&base).ok();
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    for name in ["docs", "crates/a", "crates/b", "crates/c", ".hidden"] {
+        write(&repo.join(name).join("antora.yml"), "name: x\nversion: ~\n");
+    }
+    write(&repo.join("crates/README"), "Not a directory.\n");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "one"]);
+
+    let aggregator = Aggregator::new(base.join("cache"), false);
+    let collect = |patterns: &[&str]| {
+        aggregator
+            .collect(&GitSource {
+                url: repo.display().to_string(),
+                branches: Vec::new(),
+                tags: Vec::new(),
+                start_path: String::new(),
+                start_paths: patterns.iter().map(|p| p.to_string()).collect(),
+                version_from_ref: false,
+            })
+            .map(|roots| {
+                roots
+                    .into_iter()
+                    .map(|root| {
+                        assert!(root.path.join("antora.yml").is_file());
+                        root.origin.start_path
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|e| e.to_string())
+    };
+    for (patterns, expected) in [
+        (
+            &["docs", "crates/*"][..],
+            &["docs", "crates/a", "crates/b", "crates/c"][..],
+        ),
+        (&["crates/*", "!crates/{a,c}"], &["crates/b"]),
+        (&["./crates/{b,a}/", "crates/b"], &["crates/b", "crates/a"]),
+        (&["*", "!crates"], &["docs"]),
+    ] {
+        assert_eq!(collect(patterns).unwrap(), expected, "{patterns:?}");
+    }
+    assert!(collect(&["nope"])
+        .unwrap_err()
+        .contains("\"nope\" not found"));
+    assert!(collect(&["nope*"]).unwrap_err().contains("no start path"));
 
     std::fs::remove_dir_all(&base).ok();
 }
