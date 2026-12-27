@@ -127,3 +127,74 @@ fn a_skipped_generated_page_counts_as_a_warning() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+fn git(repo: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(args)
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+/// Diffing against a ref raises warnings of its own: for a source with no
+/// repository to look the ref up in, and for a generated index that an
+/// authored page displaces.
+#[test]
+fn diff_base_warnings_count() {
+    let dir = fixture("diffbase", "* xref:index.adoc[]\n", "The old wording.");
+    write(
+        &dir.join("bokfell.yml"),
+        "site:\n  title: T\ncontent:\n  sources:\n    - path: docs\n    - path: plain\n\
+         runtime:\n  cache_dir: cache\n",
+    );
+
+    // Only `docs` is a repository. Its versionless ROOT component
+    // publishes at the what-changed index's URL.
+    let docs = dir.join("docs");
+    write(
+        &docs.join("antora.yml"),
+        "name: ROOT\nversion: ~\nnav:\n- modules/ROOT/nav.adoc\n",
+    );
+    write(
+        &docs.join("modules/ROOT/pages/whats-changed.adoc"),
+        "= Changes\n\nAuthored.\n",
+    );
+    git(&docs, &["init", "-q", "-b", "main"]);
+    git(&docs, &["add", "."]);
+    git(&docs, &["commit", "-q", "-m", "one"]);
+    write(
+        &docs.join("modules/ROOT/pages/index.adoc"),
+        "= Demo\n\nThe new wording.\n",
+    );
+
+    write(&dir.join("plain/antora.yml"), "name: plain\nversion: ~\n");
+    write(
+        &dir.join("plain/modules/ROOT/pages/index.adoc"),
+        "= Plain\n\nNo repository here.\n",
+    );
+
+    let (code, stderr) = build(
+        &dir,
+        &["--diff-base", "main", "--log-failure-level", "warn"],
+    );
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("warning: --diff-base: skipping content source"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("warning: skipping the generated what-changed index"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Error: 2 warning(s) reported"), "{stderr}");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
