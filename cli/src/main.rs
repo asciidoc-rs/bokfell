@@ -67,6 +67,11 @@ enum Command {
         /// version.
         #[arg(long, value_name = "REF")]
         diff_base: Option<String>,
+
+        /// Exit with a failure when a message of this level or higher was
+        /// reported. The site is still written.
+        #[arg(long, value_enum, value_name = "LEVEL", default_value_t = FailureLevel::Error)]
+        log_failure_level: FailureLevel,
     },
 
     /// Build into memory and serve with file watching and live reload.
@@ -154,6 +159,15 @@ enum CoverageCommand {
     },
 }
 
+/// The least severe message that makes `build` fail.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+enum FailureLevel {
+    /// Fail on warnings (such as a broken xref) as well as errors.
+    Warn,
+    /// Fail on errors only.
+    Error,
+}
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum ReportFormat {
     /// A plain-text table per page and component.
@@ -172,12 +186,14 @@ fn main() -> anyhow::Result<()> {
             theme,
             fetch,
             diff_base,
+            log_failure_level,
         } => build(
             &playbook,
             out.as_deref(),
             theme.as_deref(),
             fetch,
             diff_base.as_deref(),
+            log_failure_level,
         ),
         Command::Serve {
             playbook,
@@ -342,14 +358,35 @@ struct ComposeOptions {
     coverage_errors_fatal: bool,
 }
 
-/// A composed site plus the source files its pages trace back to (the
-/// edit API's allowlist; empty unless `edit` was requested).
-type ComposedSite = (SiteFiles, std::collections::HashSet<PathBuf>);
+/// A composed site.
+#[derive(Debug)]
+struct ComposedSite {
+    files: SiteFiles,
+    /// The source files the pages trace back to (the edit API's allowlist;
+    /// empty unless `edit` was requested).
+    editable: std::collections::HashSet<PathBuf>,
+    /// How many warnings were reported along the way.
+    warning_count: usize,
+}
+
+/// Prints warnings to stderr as they surface, and counts them.
+#[derive(Debug, Default)]
+struct WarningLog {
+    count: usize,
+}
+
+impl WarningLog {
+    fn warn(&mut self, message: impl std::fmt::Display) {
+        eprintln!("warning: {message}");
+        self.count += 1;
+    }
+}
 
 /// Runs playbook → catalog → render → theme and returns every site file.
 ///
 /// Warnings are printed to stderr as they surface.
 fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Result<ComposedSite> {
+    let mut log = WarningLog::default();
     let site = load_site(playbook_path, options.fetch)?;
     let playbook = &site.playbook;
 
@@ -357,7 +394,7 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
     // or (by default) each page against its previous component version.
     let diff_base = match options.diff_base_ref.as_deref() {
         Some(reference) => {
-            let base = base_catalog(playbook, &site.aggregator, reference)?;
+            let base = base_catalog(playbook, &site.aggregator, reference, &mut log)?;
             if base.components().is_empty() {
                 bail!("--diff-base {reference}: no content source could be aggregated at that ref");
             }
@@ -442,11 +479,11 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
     let mut files: SiteFiles = Vec::new();
 
     for warning in &rendered.nav_warnings {
-        eprintln!("warning: {warning}");
+        log.warn(warning);
     }
     for page in &rendered.pages {
         for warning in &page.warnings {
-            eprintln!("warning: {}: {warning}", page.coords);
+            log.warn(format_args!("{}: {warning}", page.coords));
         }
 
         let nav = navs
@@ -505,10 +542,10 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
         .collect();
     if !changed.is_empty() {
         if rendered.pages.iter().any(|p| p.url == CHANGES_INDEX_URL) {
-            eprintln!(
-                "warning: skipping the generated what-changed index: an authored page \
+            log.warn(format_args!(
+                "skipping the generated what-changed index: an authored page \
                  already publishes at {CHANGES_INDEX_URL}"
-            );
+            ));
         } else {
             let contents = changes_index(&changed);
             let html = generated_page(CHANGES_INDEX_URL, "What Changed", &contents, None)?;
@@ -530,10 +567,10 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
         // An authored page owns the dashboard URL (a versionless ROOT
         // component can publish `coverage.adoc` there); never overwrite
         // authored content with generated output.
-        eprintln!(
-            "warning: skipping the generated coverage dashboard: an authored page \
+        log.warn(format_args!(
+            "skipping the generated coverage dashboard: an authored page \
              already publishes at {COVERAGE_DASHBOARD_URL}"
-        );
+        ));
     } else if !covered.is_empty() {
         let contents = coverage_dashboard(&covered, pipeline.catalog());
         let html = generated_page(COVERAGE_DASHBOARD_URL, "Spec Coverage", &contents, None)?;
@@ -614,7 +651,11 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
         }
     }
 
-    Ok((files, editable))
+    Ok(ComposedSite {
+        files,
+        editable,
+        warning_count: log.count,
+    })
 }
 
 fn build(
@@ -623,13 +664,14 @@ fn build(
     theme_dir: Option<&Path>,
     fetch: bool,
     diff_base: Option<&str>,
+    failure_level: FailureLevel,
 ) -> anyhow::Result<()> {
     let playbook = Playbook::load(playbook_path)?;
     let out_dir = out
         .map(Path::to_path_buf)
         .unwrap_or_else(|| playbook.output_dir());
 
-    let (files, _) = compose_site(
+    let site = compose_site(
         playbook_path,
         &ComposeOptions {
             theme_dir: theme_dir.map(Path::to_path_buf),
@@ -639,8 +681,8 @@ fn build(
             coverage_errors_fatal: true,
         },
     )?;
-    let count = files.len();
-    for (url, bytes) in files {
+    let count = site.files.len();
+    for (url, bytes) in site.files {
         write_output(&out_dir, &url, &bytes)?;
     }
 
@@ -648,6 +690,15 @@ fn build(
         "Site generation complete: {count} files → {}",
         out_dir.display()
     );
+
+    // Checked last, so that every warning is reported and the site is
+    // there to inspect, as with Antora's option of the same name.
+    if failure_level == FailureLevel::Warn && site.warning_count > 0 {
+        bail!(
+            "{} warning(s) reported, and --log-failure-level is warn",
+            site.warning_count
+        );
+    }
     Ok(())
 }
 
@@ -699,9 +750,9 @@ fn serve(
         let options_now = options.clone();
         options.fetch = false;
         compose_site(&playbook_path, &options_now)
-            .map(|(files, editable)| bokfell_serve::SiteBuild {
-                files: files.into_iter().collect(),
-                editable,
+            .map(|site| bokfell_serve::SiteBuild {
+                files: site.files.into_iter().collect(),
+                editable: site.editable,
             })
             .map_err(|e| format!("{e:#}"))
     });
@@ -1138,17 +1189,18 @@ fn base_catalog(
     playbook: &Playbook,
     aggregator: &bokfell_aggregate::Aggregator,
     base_ref: &str,
+    log: &mut WarningLog,
 ) -> anyhow::Result<ContentCatalog> {
     let mut catalog = ContentCatalog::new();
     for source in &playbook.content.sources {
         let git_source = if let Some(path) = &source.path {
             let root = playbook.resolve_path(path);
             let Some((repo_root, start_path)) = enclosing_repo(&root) else {
-                eprintln!(
-                    "warning: --diff-base: skipping content source {} \
+                log.warn(format_args!(
+                    "--diff-base: skipping content source {} \
                      (not inside a git repository)",
                     root.display()
-                );
+                ));
                 continue;
             };
             GitSource {
@@ -1382,7 +1434,9 @@ mod tests {
              coverage:\n  scan:\n    - path: .\n      tests: [tests]\n",
         );
 
-        let (files, editable) = compose_site(
+        let ComposedSite {
+            files, editable, ..
+        } = compose_site(
             &playbook,
             &ComposeOptions {
                 edit: true,
@@ -1455,7 +1509,8 @@ mod tests {
             "site:\n  title: T\ncontent:\n  sources:\n    - path: v1\n    - path: v2\n",
         );
 
-        let (files, _) = compose_site(&playbook, &ComposeOptions::default()).unwrap();
+        let ComposedSite { files, .. } =
+            compose_site(&playbook, &ComposeOptions::default()).unwrap();
         let file = |url: &str| {
             let (_, bytes) = files.iter().find(|(u, _)| u == url).unwrap();
 
@@ -1486,7 +1541,7 @@ mod tests {
         playbook: &Path,
         options: &ComposeOptions,
     ) -> std::collections::BTreeMap<String, String> {
-        let (files, _) = compose_site(playbook, options).unwrap();
+        let ComposedSite { files, .. } = compose_site(playbook, options).unwrap();
         files
             .into_iter()
             .map(|(url, bytes)| (url, String::from_utf8_lossy(&bytes).into_owned()))
@@ -1639,7 +1694,8 @@ mod tests {
             "site: {title: T, url: 'https://ex.org/sub'}\ncontent: {sources: [{path: docs}]}\n",
         );
 
-        let (files, _) = compose_site(&playbook, &ComposeOptions::default()).unwrap();
+        let ComposedSite { files, .. } =
+            compose_site(&playbook, &ComposeOptions::default()).unwrap();
         for (url, title) in [("index.html", "My index"), ("404.html", "My 404")] {
             let found: Vec<_> = files.iter().filter(|(u, _)| u == url).collect();
             assert_eq!(found.len(), 1, "{url}");

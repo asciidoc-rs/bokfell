@@ -115,7 +115,9 @@ bokfell build            # or: bokfell build -p path/to/bokfell.yml
 ```
 
 The site lands in `output.dir` with a root `index.html` redirecting to the
-start page. `--theme <dir>` overrides the built-in layout per file.
+start page. `--theme <dir>` overrides the built-in layout per file, and
+`--log-failure-level=warn` makes the build exit non-zero when it reports
+any warning, such as a broken cross-reference.
 
 For a live-reloading preview while editing:
 
