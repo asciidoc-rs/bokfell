@@ -159,6 +159,8 @@ fn builds_a_cross_referenced_site() {
             contents: &setup.contents,
             nav,
             home_url: "index.html",
+            description: None,
+            edit_url: None,
             site_url: None,
             canonical_url: None,
             root_path: None,

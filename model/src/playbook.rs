@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::{descriptor::AsciiDocConfig, site_url::SiteUrl};
+use crate::{descriptor::AsciiDocConfig, origin::EditUrl, site_url::SiteUrl};
 
 /// Errors from reading a playbook.
 #[derive(Debug, thiserror::Error)]
@@ -87,6 +87,10 @@ pub struct SiteConfig {
 pub struct ContentConfig {
     /// The ordered content sources.
     pub sources: Vec<SourceConfig>,
+
+    /// How pages link to their source, for sources that don't say.
+    #[serde(default)]
+    pub edit_url: EditUrl,
 }
 
 /// One content source: either a plain local directory (`path`) or a git
@@ -124,6 +128,12 @@ pub struct SourceConfig {
     /// descriptor). Only meaningful with `url`.
     #[serde(default)]
     pub version_from_ref: bool,
+
+    /// How this source's pages link to their source files: `true` derives
+    /// the link for repositories on known hosts, `false` turns it off, and
+    /// a string is a URL pattern. Defaults to `content.edit_url`.
+    #[serde(default)]
+    pub edit_url: Option<EditUrl>,
 
     /// Spec-coverage JSON files (the `sdd` tool's Codecov-style output)
     /// describing this source's content, relative to the playbook's

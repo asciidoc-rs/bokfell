@@ -510,8 +510,8 @@ Ordered to dogfood early and keep every milestone shippable:
   refname-derived versions, the Antora version sort/latest rules, and the
   page-version selector — demonstrated by building two versions of the
   asciidoc-html5 docs component straight from its repository. `site.url`,
-  canonical links, and the sitemap followed on 2026-12-27. Still inside
-  M3's umbrella: worktree overlays for serve, redirects, edit links, and
+  canonical links, the sitemap, and edit links followed on 2026-12-27.
+  Still inside M3's umbrella: worktree overlays for serve, redirects, and
   remote-auth polish.*
 - **M4 — Coverage overlays.** Coverage format + reader, `bokfell coverage`
   scanner (ported/generalized `sdd`), per-page overlay + rollups + dashboard.

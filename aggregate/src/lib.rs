@@ -18,7 +18,7 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-use bokfell_model::version_from_refname;
+use bokfell_model::{public_repo_url, version_from_refname, Origin, RefType};
 
 /// Errors from aggregating git content sources.
 #[derive(Debug, thiserror::Error)]
@@ -117,6 +117,8 @@ pub struct CollectedRoot {
     /// The commit the ref resolved to (hex object id) — the revision
     /// provenance records point at.
     pub commit: String,
+    /// Where the root's files come from.
+    pub origin: Origin,
 }
 
 /// The aggregator: owns the cache location and fetch policy.
@@ -193,17 +195,34 @@ impl Aggregator {
             });
         }
 
+        // A local clone is known by the repository it was cloned from.
+        let url = if Path::new(&source.url).exists() {
+            fetch_url(&repo).unwrap_or_else(|| source.url.clone())
+        } else {
+            source.url.clone()
+        };
+        let url = public_repo_url(&url);
+
         let mut roots = Vec::new();
-        for (refname, commit_id) in matched {
+        for (refname, reftype, commit_id) in matched {
             let path = self.export_ref(&repo, source, &refname, commit_id)?;
             let version_override = source
                 .version_from_ref
                 .then(|| version_from_refname(&refname));
+            let commit = commit_id.to_string();
             roots.push(CollectedRoot {
                 path,
                 version_override,
+                origin: Origin {
+                    url: url.clone(),
+                    refname: refname.clone(),
+                    reftype,
+                    refhash: Some(commit.clone()),
+                    start_path: source.start_path.trim_matches('/').to_string(),
+                    worktree: None,
+                },
                 refname,
-                commit: commit_id.to_string(),
+                commit,
             });
         }
         Ok(roots)
@@ -354,6 +373,8 @@ pub struct LocalRepoInfo {
     pub remote_url: Option<String>,
     /// The commit `HEAD` points at (hex object id), when any.
     pub head: Option<String>,
+    /// The current branch, unless `HEAD` is detached.
+    pub branch: Option<String>,
 }
 
 /// Discovers the git repository enclosing `path` (the directory itself
@@ -364,19 +385,54 @@ pub fn local_repo_info(path: &Path) -> Option<LocalRepoInfo> {
         .workdir()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| repo.git_dir().to_path_buf());
-    let remote_url = repo
-        .find_default_remote(gix::remote::Direction::Fetch)
-        .and_then(|remote| remote.ok())
-        .and_then(|remote| {
-            remote
-                .url(gix::remote::Direction::Fetch)
-                .map(|url| url.to_bstring().to_string())
-        });
+    let remote_url = fetch_url(&repo);
     let head = repo.head_id().ok().map(|id| id.to_string());
+    let branch = repo
+        .head_name()
+        .ok()
+        .flatten()
+        .map(|name| name.shorten().to_string());
     Some(LocalRepoInfo {
         root,
         remote_url,
         head,
+        branch,
+    })
+}
+
+/// The URL of the repository's default fetch remote.
+fn fetch_url(repo: &gix::Repository) -> Option<String> {
+    let remote = repo
+        .find_default_remote(gix::remote::Direction::Fetch)?
+        .ok()?;
+    let url = remote.url(gix::remote::Direction::Fetch)?;
+    Some(url.to_bstring().to_string())
+}
+
+/// The origin of a content root read straight from the worktree of its
+/// enclosing git repository; `None` when there is none.
+pub fn worktree_origin(root: &Path) -> Option<Origin> {
+    let info = local_repo_info(root)?;
+    let worktree = info.root.canonicalize().ok()?;
+    let start_path = root
+        .canonicalize()
+        .ok()?
+        .strip_prefix(&worktree)
+        .ok()?
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    let url = info
+        .remote_url
+        .unwrap_or_else(|| worktree.display().to_string());
+    Some(Origin {
+        url: public_repo_url(&url),
+        refname: info.branch.unwrap_or_else(|| "HEAD".to_string()),
+        reftype: RefType::Branch,
+        refhash: None,
+        start_path,
+        worktree: Some(worktree),
     })
 }
 
@@ -457,7 +513,7 @@ fn resolve_refname(
         tags: Vec::new(),
         ..source.clone()
     };
-    if let Some((_, id)) = matched_refs(repo, &as_branch).map_err(refs_error)?.pop() {
+    if let Some((_, _, id)) = matched_refs(repo, &as_branch).map_err(refs_error)?.pop() {
         return Ok(id);
     }
     let as_tag = GitSource {
@@ -468,7 +524,7 @@ fn resolve_refname(
     matched_refs(repo, &as_tag)
         .map_err(refs_error)?
         .pop()
-        .map(|(_, id)| id)
+        .map(|(_, _, id)| id)
         .ok_or_else(|| AggregateError::NoMatchingRef {
             url: source.url.clone(),
             branches: vec![refname.to_string()],
@@ -477,11 +533,11 @@ fn resolve_refname(
 }
 
 /// Enumerates the refs matching the source's patterns as
-/// `(short name, commit id)`.
+/// `(short name, ref type, commit id)`.
 fn matched_refs(
     repo: &gix::Repository,
     source: &GitSource,
-) -> Result<Vec<(String, gix::ObjectId)>, String> {
+) -> Result<Vec<(String, RefType, gix::ObjectId)>, String> {
     let mut branches = source.branches.clone();
     if branches.is_empty() && source.tags.is_empty() {
         branches.push("HEAD".to_string());
@@ -491,7 +547,7 @@ fn matched_refs(
     // `refs/remotes/origin/x` are the same logical branch (the local one
     // wins by iteration order), while a tag and a branch pointing at the
     // same commit are still two distinct versions.
-    let mut matched: Vec<(String, gix::ObjectId)> = Vec::new();
+    let mut matched: Vec<(String, RefType, gix::ObjectId)> = Vec::new();
     let mut seen_branches = std::collections::HashSet::new();
 
     // `HEAD` names the repository's current branch — but a negative
@@ -503,7 +559,7 @@ fn matched_refs(
             if !excluded_by_negation(&name, &source.branches) {
                 let id = head.peel_to_commit().map_err(|e| e.to_string())?.id;
                 if seen_branches.insert(name.clone()) {
-                    matched.push((name, id));
+                    matched.push((name, RefType::Branch, id));
                 }
             }
         }
@@ -528,7 +584,7 @@ fn matched_refs(
             if !seen_branches.contains(&short) {
                 if let Ok(commit) = reference.peel_to_commit() {
                     seen_branches.insert(short.clone());
-                    matched.push((short, commit.id));
+                    matched.push((short, RefType::Branch, commit.id));
                 }
             }
         }
@@ -549,7 +605,7 @@ fn matched_refs(
         if !seen_tags.contains(&short) {
             if let Ok(commit) = reference.peel_to_commit() {
                 seen_tags.insert(short.clone());
-                matched.push((short, commit.id));
+                matched.push((short, RefType::Tag, commit.id));
             }
         }
     }

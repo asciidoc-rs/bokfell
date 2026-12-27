@@ -70,6 +70,10 @@ pub struct PageContext<'a> {
     /// The `href` the site title links to (site-root-relative URL of the
     /// start page redirect).
     pub home_url: &'a str,
+    /// The page's description, as plain text.
+    pub description: Option<&'a str>,
+    /// The web page to edit the page's source file on.
+    pub edit_url: Option<&'a str>,
     /// The URL the site is published at, as the playbook states it.
     pub site_url: Option<&'a str>,
     /// The absolute URL search engines should index this page under.
@@ -209,6 +213,7 @@ impl Theme {
             page => context! {
                 title_html => ctx.title_html,
                 title_text => ctx.title_text,
+                description => ctx.description,
                 contents => ctx.contents,
                 url => ctx.url,
             },
@@ -216,6 +221,7 @@ impl Theme {
             versions_html => versions_html(ctx),
             css_href => escape_html(&ctx.href(CSS_URL)),
             home_href => escape_html(&ctx.href(ctx.home_url)),
+            edit_href => ctx.edit_url.map(escape_html),
             canonical_href => ctx.canonical_url.map(escape_html),
             coverage => ctx.coverage.as_ref().map(|cov| context! {
                 percent => cov.percent,
@@ -420,6 +426,8 @@ mod tests {
                 contents: "<div class=\"paragraph\"><p>Body.</p></div>",
                 nav: &nav,
                 home_url: "index.html",
+                description: None,
+                edit_url: None,
                 site_url: None,
                 canonical_url: None,
                 root_path: None,
@@ -466,6 +474,8 @@ mod tests {
                 contents: "<div class=\"paragraph\"><p>Body.</p></div>",
                 nav: &NavTree::default(),
                 home_url: "index.html",
+                description: None,
+                edit_url: None,
                 site_url: None,
                 canonical_url: None,
                 root_path: None,
@@ -550,6 +560,8 @@ mod tests {
                 contents: "<div class=\"paragraph\"><p>Body.</p></div>",
                 nav: &NavTree::default(),
                 home_url: "index.html",
+                description: None,
+                edit_url: None,
                 site_url: None,
                 canonical_url: None,
                 root_path: None,

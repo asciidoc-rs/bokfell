@@ -79,7 +79,7 @@ impl<'de> Deserialize<'de> for SiteUrl {
 
 /// Percent-encodes a file path for use in a URL, keeping `/` and the other
 /// characters that stand for themselves in a URL path (RFC 3986).
-fn encode_path(path: &str) -> String {
+pub(crate) fn encode_path(path: &str) -> String {
     encode(path, b"")
 }
 

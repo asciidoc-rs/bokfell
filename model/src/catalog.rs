@@ -4,12 +4,14 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     descriptor::{ComponentDescriptor, DescriptorError},
+    origin::{EditUrl, Origin},
     resource::{Family, ResourceRef},
 };
 
@@ -80,6 +82,24 @@ pub struct VirtualFile {
     /// private files (any path segment starting with `_`), which stay
     /// addressable by `include::` but are never published.
     pub url: Option<String>,
+    /// The git origin of the content root the file is from, when known.
+    pub origin: Option<Arc<Origin>>,
+    /// The web page to edit the source file on, when known.
+    pub edit_url: Option<String>,
+}
+
+/// A content source root: a directory holding an `antora.yml`.
+#[derive(Clone, Debug, Default)]
+pub struct ContentRoot {
+    /// The directory.
+    pub path: PathBuf,
+    /// The component version, when it doesn't come from `antora.yml` (but
+    /// from the git ref the source was aggregated from, say).
+    pub version_override: Option<String>,
+    /// The git origin of the files, when known.
+    pub origin: Option<Arc<Origin>>,
+    /// How the pages link to their source files.
+    pub edit_url: EditUrl,
 }
 
 /// One component version registered in the catalog.
@@ -91,9 +111,8 @@ pub struct Component {
     /// The parsed descriptor. For a distributed component version, each
     /// later source's keys override the earlier ones'.
     pub desc: ComponentDescriptor,
-    /// The content source roots (directories holding an `antora.yml`), in
-    /// scan order.
-    pub roots: Vec<PathBuf>,
+    /// The content source roots, in scan order.
+    pub roots: Vec<ContentRoot>,
 }
 
 impl Component {
@@ -154,24 +173,39 @@ impl ContentCatalog {
     /// `(name, version)` key. Scanning a second root of the same component
     /// version adds to it (Antora's distributed component versions).
     pub fn scan_source(&mut self, root: &Path) -> Result<(String, Option<String>), CatalogError> {
-        self.scan_source_versioned(root, None)
+        self.scan_root(ContentRoot {
+            path: root.to_path_buf(),
+            ..Default::default()
+        })
     }
 
     /// Like [`scan_source`](Self::scan_source), with the component version
-    /// overridden (used when the version derives from the git ref a source
-    /// was aggregated from rather than from `antora.yml`).
+    /// overridden.
     pub fn scan_source_versioned(
         &mut self,
         root: &Path,
         version_override: Option<&str>,
     ) -> Result<(String, Option<String>), CatalogError> {
-        let descriptor_path = root.join("antora.yml");
+        self.scan_root(ContentRoot {
+            path: root.to_path_buf(),
+            version_override: version_override.map(str::to_string),
+            ..Default::default()
+        })
+    }
+
+    /// Like [`scan_source`](Self::scan_source), with all that is known about
+    /// the root.
+    pub fn scan_root(
+        &mut self,
+        root: ContentRoot,
+    ) -> Result<(String, Option<String>), CatalogError> {
+        let descriptor_path = root.path.join("antora.yml");
         if !descriptor_path.is_file() {
-            return Err(CatalogError::MissingDescriptor(root.to_path_buf()));
+            return Err(CatalogError::MissingDescriptor(root.path));
         }
         let mut desc = ComponentDescriptor::load(&descriptor_path)?;
-        if let Some(version) = version_override {
-            desc.version = Some(version.to_string());
+        if let Some(version) = &root.version_override {
+            desc.version = Some(version.clone());
         }
 
         // One spelling per file, so that nav entries compare with each other
@@ -196,14 +230,14 @@ impl ContentCatalog {
                 // whole component version is cataloged afresh.
                 let component = &mut self.components[position];
                 component.desc.override_with(desc);
-                component.roots.push(root.to_path_buf());
+                component.roots.push(root);
                 self.remove_files_of(&key.0, key.1.as_deref());
                 position
             }
             None => {
                 self.components.push(Component {
                     desc,
-                    roots: vec![root.to_path_buf()],
+                    roots: vec![root],
                 });
                 self.components.len() - 1
             }
@@ -228,8 +262,12 @@ impl ContentCatalog {
             .collect();
     }
 
-    fn scan_modules(&mut self, component: &Component, root: &Path) -> Result<(), CatalogError> {
-        let modules_dir = root.join("modules");
+    fn scan_modules(
+        &mut self,
+        component: &Component,
+        root: &ContentRoot,
+    ) -> Result<(), CatalogError> {
+        let modules_dir = root.path.join("modules");
         for module_entry in read_dir_sorted(&modules_dir)? {
             if !module_entry.is_dir() {
                 continue;
@@ -250,7 +288,7 @@ impl ContentCatalog {
                 if !family_dir.is_dir() {
                     continue;
                 }
-                self.scan_family(component, &module, family, &family_dir)?;
+                self.scan_family(component, root, &module, family, &family_dir)?;
             }
         }
         Ok(())
@@ -259,6 +297,7 @@ impl ContentCatalog {
     fn scan_family(
         &mut self,
         component: &Component,
+        root: &ContentRoot,
         module: &str,
         family: Family,
         family_dir: &Path,
@@ -302,7 +341,7 @@ impl ContentCatalog {
                 family,
                 path: rel,
             };
-            self.insert(coords, path)?;
+            self.insert(coords, path, root, &source_path)?;
         }
         Ok(())
     }
@@ -319,11 +358,12 @@ impl ContentCatalog {
             let mut found = component
                 .roots
                 .iter()
-                .map(|root| root.join(nav_rel))
-                .filter(|path| path.is_file());
-            let src = found
-                .next()
-                .unwrap_or_else(|| component.roots[0].join(nav_rel));
+                .map(|root| (root, root.path.join(nav_rel)))
+                .filter(|(_, path)| path.is_file());
+            let (root, src) = found.next().unwrap_or_else(|| {
+                let root = &component.roots[0];
+                (root, root.path.join(nav_rel))
+            });
             let conflict = found.next().is_some();
 
             // Derive the nav file's module from its standard location
@@ -347,12 +387,19 @@ impl ContentCatalog {
             if conflict {
                 return Err(CatalogError::DuplicateResource(coords.to_string()));
             }
-            self.insert(coords, src)?;
+            self.insert(coords, src, root, nav_rel)?;
         }
         Ok(())
     }
 
-    fn insert(&mut self, coords: Coords, src_path: PathBuf) -> Result<(), CatalogError> {
+    /// `path_in_root` is the file's `/`-separated path within `root`.
+    fn insert(
+        &mut self,
+        coords: Coords,
+        src_path: PathBuf,
+        root: &ContentRoot,
+        path_in_root: &str,
+    ) -> Result<(), CatalogError> {
         if self.index.contains_key(&coords) {
             return Err(CatalogError::DuplicateResource(coords.to_string()));
         }
@@ -362,6 +409,8 @@ impl ContentCatalog {
             coords: coords.clone(),
             src_path,
             url,
+            origin: root.origin.clone(),
+            edit_url: root.edit_url.for_file(root.origin.as_deref(), path_in_root),
         };
         self.index.insert(coords, self.files.len());
         self.files.push(file);

@@ -66,6 +66,10 @@ pub struct RenderedPage {
     pub title_html: Option<String>,
     /// The page title as plain text (for `<title>` and labels).
     pub title_text: Option<String>,
+    /// The page's `description` attribute, as plain text.
+    pub description: Option<String>,
+    /// The web page to edit the source file on, when known.
+    pub edit_url: Option<String>,
     /// The embedded (body-only) HTML contents.
     pub contents: String,
     /// Human-readable warnings collected while rendering this page.
@@ -179,6 +183,7 @@ struct ParsedPage {
     primary_file_name: String,
     /// The page's source file, as an absolute path where possible.
     src_path: PathBuf,
+    edit_url: Option<String>,
     document: asciidoc_html5::Document,
     warnings: Vec<String>,
 }
@@ -350,6 +355,8 @@ impl Pipeline {
                 url: page.url.clone(),
                 title_html: own.title_html.clone(),
                 title_text: own.title_text.clone(),
+                description: resolver::plain_attribute(&page.document, "description"),
+                edit_url: page.edit_url.take(),
                 contents,
                 warnings: std::mem::take(&mut page.warnings),
                 coverage,
@@ -406,6 +413,7 @@ impl Pipeline {
             url,
             primary_file_name: primary_name_for(&file.src_path),
             src_path: absolute_source_path(&file.src_path),
+            edit_url: file.edit_url.clone(),
             document,
             warnings,
         })
@@ -507,6 +515,29 @@ impl Pipeline {
             .attribute("partialsdir", "partial$");
         if latest.desc.version == component.desc.version {
             options = options.attribute("page-component-version-is-latest", "");
+        }
+
+        if let Some(origin) = &file.origin {
+            options = options
+                .attribute("page-origin-type", "git")
+                .attribute("page-origin-url", &origin.url)
+                .attribute("page-origin-start-path", &origin.start_path)
+                .attribute("page-origin-refname", &origin.refname)
+                .attribute("page-origin-reftype", origin.reftype.as_str())
+                .attribute(
+                    format!("page-origin-{}", origin.reftype.as_str()),
+                    &origin.refname,
+                )
+                .attribute(
+                    "page-origin-refhash",
+                    origin.refhash.as_deref().unwrap_or("(worktree)"),
+                );
+            if let Some(worktree) = &origin.worktree {
+                options = options.attribute("page-origin-worktree", worktree.display().to_string());
+            }
+        }
+        if let Some(edit_url) = &file.edit_url {
+            options = options.attribute("page-edit-url", edit_url);
         }
 
         // `imagesdir` and `attachmentsdir` point at the module's published

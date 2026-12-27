@@ -22,12 +22,14 @@ Every page renders through the template with this context:
 | `site.url` | The playbook's `site.url`, as written there. Absent when not set. |
 | `page.title_text` | Page title as plain text (for `<title>`). |
 | `page.title_html` | Page title as inline HTML (for the `<h1>`); absent for untitled pages. |
+| `page.description` | The page's `description` attribute as plain text, for `<meta name="description">`. Absent when not set. |
 | `page.contents` | The rendered page body (embedded HTML) — emit with `\| safe`. |
 | `page.url` | The page's site-root-relative URL. |
 | `bokfell_version` | The generator version. |
 | `nav_html` | The component version's navigation tree as nested `<ul>` lists, links relativized to the page (`\| safe`). |
 | `versions_html` | The page-version selector, empty for single-version components (`\| safe`). |
 | `css_href` / `home_href` | Links to the stylesheet and the site root, relative to the page (from the site's root path on the 404 page). |
+| `edit_href` | The web page to edit the page's source file on. Absent when not known or turned off (`edit_url` in the playbook). |
 | `canonical_href` | The absolute URL for `<link rel="canonical">`. Absent when `site.url` is not an absolute URL, and for a page that only exists in prerelease versions. |
 | `coverage` | Spec-coverage badge data when the page has coverage: `percent`, `verified`, `uncovered`, `level` (`high`/`mid`/`low`), `dashboard_href`. Absent otherwise. |
 | `diff` | Change-badge data when the page changed against its diff base: `base_label`, `new_page`, `added`, `removed`, `edited`, `changes_href`. Absent otherwise. |

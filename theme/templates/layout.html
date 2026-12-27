@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="Bokfell {{ bokfell_version }}">
 <title>{% if page.title_text %}{{ page.title_text }} :: {% endif %}{{ site.title }}</title>
-{% if canonical_href %}<link rel="canonical" href="{{ canonical_href | safe }}">
+{% if page.description %}<meta name="description" content="{{ page.description }}">
+{% endif %}{% if canonical_href %}<link rel="canonical" href="{{ canonical_href | safe }}">
 {% endif %}<link rel="stylesheet" href="{{ css_href | safe }}">
 </head>
 <body>
@@ -24,8 +25,9 @@
 {{ nav_html | safe }}
   </nav>
   <main class="doc">
-{% if coverage or diff %}    <div class="page-overlays">
-{% if diff %}      <div class="overlay-badge diff-badge">
+{% if coverage or diff or edit_href %}    <div class="page-overlays">
+{% if edit_href %}      <a href="{{ edit_href | safe }}">Edit this page</a>
+{% endif %}{% if diff %}      <div class="overlay-badge diff-badge">
 {% if diff.new_page %}        <button id="bokfell-diff-toggle" type="button" aria-pressed="false"
           title="This page does not exist in {{ diff.base_label }}. Click to highlight its blocks.">New since {{ diff.base_label }}</button>
 {% else %}        <button id="bokfell-diff-toggle" type="button" aria-pressed="false"

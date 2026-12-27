@@ -14,14 +14,16 @@
 mod catalog;
 mod descriptor;
 mod nav;
+mod origin;
 mod playbook;
 mod resource;
 mod site_url;
 mod versions;
 
-pub use catalog::{CatalogError, Component, ContentCatalog, Coords, VirtualFile};
+pub use catalog::{CatalogError, Component, ContentCatalog, ContentRoot, Coords, VirtualFile};
 pub use descriptor::{AsciiDocConfig, ComponentDescriptor, DescriptorError};
 pub use nav::{NavItem, NavTree};
+pub use origin::{public_repo_url, EditUrl, Origin, RefType};
 pub use playbook::{
     path_glob_match, CoverageConfig, Playbook, PlaybookError, RuntimeConfig, ScanConfig,
     SourceConfig,
