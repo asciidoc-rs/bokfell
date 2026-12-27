@@ -16,6 +16,7 @@ mod descriptor;
 mod nav;
 mod playbook;
 mod resource;
+mod site_url;
 mod versions;
 
 pub use catalog::{CatalogError, Component, ContentCatalog, Coords, VirtualFile};
@@ -26,4 +27,5 @@ pub use playbook::{
     SourceConfig,
 };
 pub use resource::{relative_url, Family, ResourceRef};
+pub use site_url::SiteUrl;
 pub use versions::{version_from_refname, version_order};

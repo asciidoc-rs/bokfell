@@ -70,6 +70,14 @@ pub struct PageContext<'a> {
     /// The `href` the site title links to (site-root-relative URL of the
     /// start page redirect).
     pub home_url: &'a str,
+    /// The URL the site is published at, as the playbook states it.
+    pub site_url: Option<&'a str>,
+    /// The absolute URL search engines should index this page under.
+    pub canonical_url: Option<&'a str>,
+    /// The path the site is served under, with a trailing slash. When set,
+    /// links are written from it rather than relative to the page, for a
+    /// page that is served at any URL (the 404 page).
+    pub root_path: Option<&'a str>,
     /// This page in every version of its component, highest first. The
     /// selector renders only when there is more than one entry.
     pub versions: &'a [VersionLink],
@@ -85,6 +93,16 @@ pub struct PageContext<'a> {
     /// element (serialize `<` escaped). `None` renders no payload or
     /// script.
     pub overlay_json: Option<String>,
+}
+
+impl PageContext<'_> {
+    /// The `href` from this page to a site-root-relative URL.
+    fn href(&self, target: &str) -> String {
+        match self.root_path {
+            Some(root) => format!("{root}{target}"),
+            None => relative_url(self.url, target),
+        }
+    }
 }
 
 /// The change summary of one page relative to its diff base (PLAN.md
@@ -187,17 +205,18 @@ impl Theme {
 
         let html = template.render(context! {
             bokfell_version => env!("CARGO_PKG_VERSION"),
-            site => context! { title => ctx.site_title },
+            site => context! { title => ctx.site_title, url => ctx.site_url },
             page => context! {
                 title_html => ctx.title_html,
                 title_text => ctx.title_text,
                 contents => ctx.contents,
                 url => ctx.url,
             },
-            nav_html => nav_html(ctx.nav, ctx.url),
-            versions_html => versions_html(ctx.versions, ctx.url),
-            css_href => escape_html(&relative_url(ctx.url, CSS_URL)),
-            home_href => escape_html(&relative_url(ctx.url, ctx.home_url)),
+            nav_html => nav_html(ctx),
+            versions_html => versions_html(ctx),
+            css_href => escape_html(&ctx.href(CSS_URL)),
+            home_href => escape_html(&ctx.href(ctx.home_url)),
+            canonical_href => ctx.canonical_url.map(escape_html),
             coverage => ctx.coverage.as_ref().map(|cov| context! {
                 percent => cov.percent,
                 verified => cov.verified,
@@ -209,7 +228,7 @@ impl Theme {
                 denominator => cov.verified + cov.planned + cov.uncovered + cov.unclassified,
                 level => coverage_level(cov.percent),
                 dashboard_href =>
-                    escape_html(&relative_url(ctx.url, &cov.dashboard_url)),
+                    escape_html(&ctx.href(&cov.dashboard_url)),
             }),
             diff => ctx.diff.as_ref().map(|diff| context! {
                 base_label => diff.base_label.clone(),
@@ -218,13 +237,13 @@ impl Theme {
                 removed => diff.removed,
                 edited => diff.edited,
                 changes_href =>
-                    escape_html(&relative_url(ctx.url, &diff.changes_url)),
+                    escape_html(&ctx.href(&diff.changes_url)),
             }),
             overlay_json => ctx.overlay_json.clone(),
             overlay_script_href =>
-                escape_html(&relative_url(ctx.url, OVERLAY_JS_URL)),
+                escape_html(&ctx.href(OVERLAY_JS_URL)),
             search_script_href =>
-                escape_html(&relative_url(ctx.url, SEARCH_JS_URL)),
+                escape_html(&ctx.href(SEARCH_JS_URL)),
         })?;
 
         Ok(html)
@@ -240,11 +259,15 @@ impl Theme {
     }
 
     /// A minimal redirect page (used for the site root → start page hop).
-    pub fn redirect_page(target_href: &str) -> String {
+    /// `canonical_url` is the target's absolute URL, when known.
+    pub fn redirect_page(target_href: &str, canonical_url: Option<&str>) -> String {
         let escaped = escape_html(target_href);
+        let canonical = canonical_url
+            .map(|url| format!("<link rel=\"canonical\" href=\"{}\">\n", escape_html(url)))
+            .unwrap_or_default();
         format!(
             "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
-             <link rel=\"canonical\" href=\"{escaped}\">\n\
+             {canonical}\
              <meta http-equiv=\"refresh\" content=\"0; url={escaped}\">\n\
              <title>Redirect</title>\n</head>\n\
              <body><a href=\"{escaped}\">Redirecting…</a></body>\n</html>\n"
@@ -254,7 +277,8 @@ impl Theme {
 
 /// Renders the page-version selector: nothing for a single version, else
 /// one link (or unlinked label) per version, current marked.
-fn versions_html(versions: &[VersionLink], page_url: &str) -> String {
+fn versions_html(ctx: &PageContext<'_>) -> String {
+    let versions = ctx.versions;
     if versions.len() < 2 {
         return String::new();
     }
@@ -266,7 +290,7 @@ fn versions_html(versions: &[VersionLink], page_url: &str) -> String {
             (Some(url), false) => {
                 out.push_str(&format!(
                     "<a href=\"{}\">{label}</a>",
-                    escape_html(&relative_url(page_url, url))
+                    escape_html(&ctx.href(url))
                 ));
             }
             (Some(_), true) => {
@@ -285,15 +309,15 @@ fn versions_html(versions: &[VersionLink], page_url: &str) -> String {
 
 /// Renders a navigation tree as nested `<ul>` lists with URLs relativized
 /// to the current page.
-fn nav_html(tree: &NavTree, page_url: &str) -> String {
+fn nav_html(ctx: &PageContext<'_>) -> String {
     let mut out = String::new();
-    if !tree.items.is_empty() {
-        render_items(&tree.items, page_url, &mut out);
+    if !ctx.nav.items.is_empty() {
+        render_items(&ctx.nav.items, ctx, &mut out);
     }
     out
 }
 
-fn render_items(items: &[NavItem], page_url: &str, out: &mut String) {
+fn render_items(items: &[NavItem], ctx: &PageContext<'_>, out: &mut String) {
     out.push_str("<ul>\n");
     for item in items {
         out.push_str("<li>");
@@ -308,14 +332,14 @@ fn render_items(items: &[NavItem], page_url: &str, out: &mut String) {
             Some(url) => {
                 // A link to a section of the page is a link to the page.
                 let path = url.split_once('#').map_or(url.as_str(), |(path, _)| path);
-                let class = if path == page_url {
+                let class = if path == ctx.url {
                     " class=\"current\""
                 } else {
                     ""
                 };
                 out.push_str(&format!(
                     "<a href=\"{}\"{class}>{}</a>",
-                    escape_html(&relative_url(page_url, url)),
+                    escape_html(&ctx.href(url)),
                     escape_html(&item.text)
                 ));
             }
@@ -328,7 +352,7 @@ fn render_items(items: &[NavItem], page_url: &str, out: &mut String) {
         }
         if !item.children.is_empty() {
             out.push('\n');
-            render_items(&item.children, page_url, out);
+            render_items(&item.children, ctx, out);
         }
         out.push_str("</li>\n");
     }
@@ -396,6 +420,9 @@ mod tests {
                 contents: "<div class=\"paragraph\"><p>Body.</p></div>",
                 nav: &nav,
                 home_url: "index.html",
+                site_url: None,
+                canonical_url: None,
+                root_path: None,
                 versions: &[],
                 coverage: None,
                 diff: None,
@@ -439,6 +466,9 @@ mod tests {
                 contents: "<div class=\"paragraph\"><p>Body.</p></div>",
                 nav: &NavTree::default(),
                 home_url: "index.html",
+                site_url: None,
+                canonical_url: None,
+                root_path: None,
                 versions: &[],
                 coverage: Some(CoverageView {
                     percent: 67,
@@ -520,6 +550,9 @@ mod tests {
                 contents: "<div class=\"paragraph\"><p>Body.</p></div>",
                 nav: &NavTree::default(),
                 home_url: "index.html",
+                site_url: None,
+                canonical_url: None,
+                root_path: None,
                 versions: &[],
                 coverage: None,
                 diff: Some(DiffView {
@@ -553,7 +586,11 @@ mod tests {
 
     #[test]
     fn redirect_page_escapes_target() {
-        let page = Theme::redirect_page("html5/index.html");
-        assert!(page.contains("url=html5/index.html"));
+        let page = Theme::redirect_page("a&b.html", None);
+        assert!(page.contains("url=a&amp;b.html"));
+        assert!(!page.contains("canonical"));
+
+        let page = Theme::redirect_page("a&b.html", Some("https://ex.org/a&b.html"));
+        assert!(page.contains("<link rel=\"canonical\" href=\"https://ex.org/a&amp;b.html\">"));
     }
 }

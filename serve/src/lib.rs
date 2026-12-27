@@ -43,6 +43,9 @@ use tokio::sync::broadcast;
 /// The in-memory site: site-root-relative URL → file bytes.
 pub type SiteMap = HashMap<String, Vec<u8>>;
 
+/// The site's page for missing URLs, as static hosts name it.
+const NOT_FOUND_PAGE: &str = "404.html";
+
 /// One build of the site: its files, plus the local source files the
 /// edit API (PLAN.md §9.3) is allowed to open.
 #[derive(Debug, Default)]
@@ -339,11 +342,19 @@ fn respond(state: &ServeState, path: &str) -> Response {
         Some((bytes, content_type)) => {
             ([(header::CONTENT_TYPE, content_type)], bytes).into_response()
         }
-        None => (
-            StatusCode::NOT_FOUND,
-            format!("bokfell serve: no such page: /{path}\n"),
-        )
-            .into_response(),
+        None => match state.lookup(NOT_FOUND_PAGE) {
+            Some((bytes, content_type)) => (
+                StatusCode::NOT_FOUND,
+                [(header::CONTENT_TYPE, content_type)],
+                bytes,
+            )
+                .into_response(),
+            None => (
+                StatusCode::NOT_FOUND,
+                format!("bokfell serve: no such page: /{path}\n"),
+            )
+                .into_response(),
+        },
     }
 }
 
@@ -497,6 +508,22 @@ mod tests {
         assert_eq!(bytes, b"body{}");
 
         assert!(state.lookup("missing.html").is_none());
+    }
+
+    #[test]
+    fn missing_urls_get_the_sites_404_page() {
+        let state = ServeState::new(SiteBuild::default(), None);
+        assert_eq!(respond(&state, "a/b").status(), StatusCode::NOT_FOUND);
+
+        let mut site = SiteMap::new();
+        site.insert(NOT_FOUND_PAGE.to_string(), b"<body>Gone</body>".to_vec());
+        state.publish(site.into());
+        let response = respond(&state, "a/b");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
     }
 
     #[test]

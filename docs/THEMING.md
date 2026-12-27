@@ -19,6 +19,7 @@ Every page renders through the template with this context:
 | Variable | Contents |
 |----------|----------|
 | `site.title` | The playbook's site title. |
+| `site.url` | The playbook's `site.url`, as written there. Absent when not set. |
 | `page.title_text` | Page title as plain text (for `<title>`). |
 | `page.title_html` | Page title as inline HTML (for the `<h1>`); absent for untitled pages. |
 | `page.contents` | The rendered page body (embedded HTML) — emit with `\| safe`. |
@@ -26,11 +27,16 @@ Every page renders through the template with this context:
 | `bokfell_version` | The generator version. |
 | `nav_html` | The component version's navigation tree as nested `<ul>` lists, links relativized to the page (`\| safe`). |
 | `versions_html` | The page-version selector, empty for single-version components (`\| safe`). |
-| `css_href` / `home_href` | Page-relative links to the stylesheet and the site root. |
+| `css_href` / `home_href` | Links to the stylesheet and the site root, relative to the page (from the site's root path on the 404 page). |
+| `canonical_href` | The absolute URL for `<link rel="canonical">`. Absent when `site.url` is not an absolute URL, and for a page that only exists in prerelease versions. |
 | `coverage` | Spec-coverage badge data when the page has coverage: `percent`, `verified`, `uncovered`, `level` (`high`/`mid`/`low`), `dashboard_href`. Absent otherwise. |
 | `diff` | Change-badge data when the page changed against its diff base: `base_label`, `new_page`, `added`, `removed`, `edited`, `changes_href`. Absent otherwise. |
 | `overlay_json` / `overlay_script_href` | The overlay payload and script for coverage/diff shading and click-to-source editing. Emit both exactly as the built-in layout does to keep those features. |
 | `search_script_href` | The search client script (page-relative). |
+
+The same template renders the generated `404.html`. A host serves that
+page at whatever URL was requested, so its links start with `/`; use the
+`*_href` values rather than writing relative links in your layout.
 
 Pre-relativized `*_href` values and the `*_html` fragments are already
 escaped or generated — emit them with `| safe`.
