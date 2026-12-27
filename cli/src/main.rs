@@ -403,6 +403,9 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
 
     let mut files: SiteFiles = Vec::new();
 
+    for warning in &rendered.nav_warnings {
+        eprintln!("warning: {warning}");
+    }
     for page in &rendered.pages {
         for warning in &page.warnings {
             eprintln!("warning: {}: {warning}", page.coords);
@@ -423,12 +426,7 @@ fn compose_site(playbook_path: &Path, options: &ComposeOptions) -> anyhow::Resul
             .versions_of_resource(&page.coords)
             .into_iter()
             .map(|(component, file)| VersionLink {
-                label: component
-                    .desc
-                    .display_version
-                    .clone()
-                    .or_else(|| component.desc.version.clone())
-                    .unwrap_or_else(|| "default".to_string()),
+                label: component.display_version(),
                 url: file.and_then(|f| f.url.clone()),
                 current: component.desc.version == page.coords.version,
             })
@@ -1371,6 +1369,60 @@ mod tests {
             err.to_string().contains("1 spec-coverage error(s)"),
             "{err}"
         );
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// Special characters and typographic replacements in a title come out
+    /// once-escaped everywhere the plain title is used.
+    #[test]
+    fn escapes_titles_once() {
+        let base = std::env::temp_dir().join(format!("bokfell-titles-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        for (dir, body) in [("v1", "Old."), ("v2", "New.")] {
+            let root = base.join(dir);
+            let version = &dir[1..];
+            write(
+                &root.join("antora.yml"),
+                &format!("name: demo\nversion: '{version}'\nnav:\n- modules/ROOT/nav.adoc\n"),
+            );
+            write(
+                &root.join("modules/ROOT/nav.adoc"),
+                "* xref:roadmap.adoc[Label & <x> a--it's]\n* xref:roadmap.adoc[]\n",
+            );
+            write(
+                &root.join("modules/ROOT/pages/roadmap.adoc"),
+                &format!("= Roadmap & <Status> now--it's\n\n{body}\n"),
+            );
+        }
+        let playbook = base.join("bokfell.yml");
+        write(
+            &playbook,
+            "site:\n  title: T\ncontent:\n  sources:\n    - path: v1\n    - path: v2\n",
+        );
+
+        let (files, _) = compose_site(&playbook, &ComposeOptions::default()).unwrap();
+        let file = |url: &str| {
+            let (_, bytes) = files.iter().find(|(u, _)| u == url).unwrap();
+
+            // The em dash is followed by a zero-width space.
+            String::from_utf8_lossy(bytes).replace('\u{200b}', "")
+        };
+
+        let escaped = "Roadmap &amp; &lt;Status&gt; now—it’s";
+        let page = file("demo/2/roadmap.html");
+        assert!(
+            page.contains(&format!("<title>{escaped} :: T</title>")),
+            "{page}"
+        );
+        assert!(page.contains(&format!(">{escaped}</a>")), "{page}");
+        assert!(page.contains(">Label &amp; &lt;x&gt; a—it’s</a>"), "{page}");
+
+        let changes = file(CHANGES_INDEX_URL);
+        assert!(changes.contains(&format!(">{escaped}</a>")), "{changes}");
+
+        let index: serde_json::Value = serde_json::from_str(&file("_/search-index.json")).unwrap();
+        assert_eq!(index[0]["title"], "Roadmap & <Status> now—it’s");
 
         std::fs::remove_dir_all(&base).ok();
     }

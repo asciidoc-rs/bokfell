@@ -306,7 +306,9 @@ fn render_items(items: &[NavItem], page_url: &str, out: &mut String) {
                 ));
             }
             Some(url) => {
-                let class = if url == page_url {
+                // A link to a section of the page is a link to the page.
+                let path = url.split_once('#').map_or(url.as_str(), |(path, _)| path);
+                let class = if path == page_url {
                     " class=\"current\""
                 } else {
                     ""
@@ -377,7 +379,10 @@ mod tests {
                 item(
                     "API",
                     None,
-                    vec![item("Options", Some("html5/api/options.html"), Vec::new())],
+                    vec![
+                        item("Options", Some("html5/api/options.html"), Vec::new()),
+                        item("Safety", Some("html5/api/options.html#safe"), Vec::new()),
+                    ],
                 ),
             ],
         };
@@ -406,6 +411,7 @@ mod tests {
         // marked.
         assert!(html.contains("<a href=\"../index.html\">Start</a>"));
         assert!(html.contains("<a href=\"options.html\" class=\"current\">Options</a>"));
+        assert!(html.contains("<a href=\"options.html#safe\" class=\"current\">Safety</a>"));
         assert!(html.contains("<span class=\"nav-heading\">API</span>"));
 
         // The stylesheet link climbs to the site root.

@@ -65,6 +65,14 @@ impl CatalogIncludeHandler {
     }
 }
 
+/// Reads an include target as a resource ID. A target that climbs
+/// directories without naming any coordinate (`../shared/note.adoc`) is a
+/// file path, relative to the including file, rather than an ID.
+fn parse_include_target(target: &str) -> Option<ResourceRef> {
+    let is_path = !target.contains(['$', ':', '@']) && target.split('/').any(|s| s == "..");
+    (!is_path).then(|| ResourceRef::parse(target)).flatten()
+}
+
 /// Resolves an include target (as recorded in a document's source map)
 /// back to the file it was served from, mirroring
 /// [`CatalogIncludeHandler`]'s resolution order: resource IDs through the
@@ -79,7 +87,7 @@ pub fn resolve_include_source(
     root_dir: Option<&Path>,
     target: &str,
 ) -> Option<PathBuf> {
-    if let Some(reference) = ResourceRef::parse(target) {
+    if let Some(reference) = parse_include_target(target) {
         let default_family = if reference.family.is_some() {
             Family::Partial
         } else if from.family == Family::Partial || from.family == Family::Example {
@@ -104,7 +112,7 @@ impl IncludeFileHandler for CatalogIncludeHandler {
 
         // Resource-ID resolution first. Includes default to the partial
         // family; an explicit family coordinate (`example$`, `page$`) wins.
-        if let Some(reference) = ResourceRef::parse(target) {
+        if let Some(reference) = parse_include_target(target) {
             let default_family = if reference.family.is_some() {
                 // Explicit family; the default is unused.
                 Family::Partial

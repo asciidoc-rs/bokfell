@@ -83,7 +83,8 @@ impl fmt::Display for Family {
 /// page's own coordinates at resolution time.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ResourceRef {
-    /// Explicit version coordinate (`3.2@…`), if given.
+    /// Explicit version coordinate (`3.2@…`), if given; `_` names the
+    /// versionless version.
     pub version: Option<String>,
     /// Explicit component coordinate (`…component:module:…`), if given.
     pub component: Option<String>,
