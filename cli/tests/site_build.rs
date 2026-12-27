@@ -91,6 +91,8 @@ fn builds_a_cross_referenced_site() {
         );
     }
 
+    assert!(site.nav_warnings.is_empty(), "{:?}", site.nav_warnings);
+
     // Cross-module xref with default text (the target's title) and with a
     // fragment (the fragment target's reference text).
     assert!(
