@@ -63,7 +63,8 @@ pub struct PageContext<'a> {
     pub title_html: Option<&'a str>,
     /// The page title as plain text.
     pub title_text: Option<&'a str>,
-    /// The page's embedded (body-only) HTML.
+    /// The page's embedded (body-only) HTML. Its source blocks are
+    /// highlighted when the page is composed.
     pub contents: &'a str,
     /// The component's navigation tree.
     pub nav: &'a NavTree,
@@ -214,7 +215,7 @@ impl Theme {
                 title_html => ctx.title_html,
                 title_text => ctx.title_text,
                 description => ctx.description,
-                contents => ctx.contents,
+                contents => &*highlight::highlight_code_blocks(ctx.contents),
                 url => ctx.url,
             },
             nav_html => nav_html(ctx),

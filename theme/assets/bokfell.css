@@ -543,9 +543,7 @@ span.cov-high, span.cov-mid, span.cov-low {
   cursor: pointer;
 }
 
-/* The inlined test source: numbered lines, the claim's line marked, and
-   a class-based token palette (syntect "spaced" classes) that follows
-   the color scheme. */
+/* The inlined test source: numbered lines, the claim's line marked. */
 .doc .bokfell-cov-detail .cov-test {
   margin: 0.5rem 0 0.8rem;
 }
@@ -596,15 +594,19 @@ span.cov-high, span.cov-mid, span.cov-low {
 
 .doc .bokfell-cov-detail .cov-line.claim .ln { color: #2f9e44; font-weight: 600; }
 
+/* Highlighted code, in source blocks and the inlined test source: a
+   class-based token palette (syntect "spaced" classes) that follows the
+   color scheme. */
 :root {
-  --bf-tok-comment: #6a737d;
+  --bf-tok-comment: #5f6872;
   --bf-tok-keyword: #a626a4;
-  --bf-tok-string: #50a14f;
-  --bf-tok-number: #986801;
-  --bf-tok-function: #4078f2;
-  --bf-tok-type: #c18401;
-  --bf-tok-macro: #0184bc;
-  --bf-tok-attribute: #6a737d;
+  --bf-tok-string: #2e7d32;
+  --bf-tok-number: #8f5f00;
+  --bf-tok-function: #2c5fd0;
+  --bf-tok-type: #a04a10;
+  --bf-tok-macro: #016c96;
+  --bf-tok-attribute: #5f6872;
+  --bf-tok-deleted: #c0342b;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -617,25 +619,29 @@ span.cov-high, span.cov-mid, span.cov-low {
     --bf-tok-type: #e5c07b;
     --bf-tok-macro: #56b6c2;
     --bf-tok-attribute: #8b949e;
+    --bf-tok-deleted: #f47067;
   }
 }
 
-.cov-test-source .comment { color: var(--bf-tok-comment); font-style: italic; }
-.cov-test-source .keyword,
-.cov-test-source .storage { color: var(--bf-tok-keyword); }
-.cov-test-source .string { color: var(--bf-tok-string); }
-.cov-test-source .constant { color: var(--bf-tok-number); }
-.cov-test-source .entity.name.function,
-.cov-test-source .support.function { color: var(--bf-tok-function); }
-.cov-test-source .entity.name.type,
-.cov-test-source .storage.type,
-.cov-test-source .support.type { color: var(--bf-tok-type); }
-.cov-test-source .storage.type.function { color: var(--bf-tok-keyword); }
-.cov-test-source .support.macro,
-.cov-test-source .entity.name.macro { color: var(--bf-tok-macro); }
-.cov-test-source .meta.annotation,
-.cov-test-source .variable.annotation { color: var(--bf-tok-attribute); }
-.cov-test-source .punctuation { color: inherit; }
+:is(pre.highlight, .cov-test-source) .comment { color: var(--bf-tok-comment); font-style: italic; }
+:is(pre.highlight, .cov-test-source) .keyword,
+:is(pre.highlight, .cov-test-source) .storage { color: var(--bf-tok-keyword); }
+:is(pre.highlight, .cov-test-source) .string { color: var(--bf-tok-string); }
+:is(pre.highlight, .cov-test-source) .constant { color: var(--bf-tok-number); }
+:is(pre.highlight, .cov-test-source) .entity.name.function,
+:is(pre.highlight, .cov-test-source) .variable.function,
+:is(pre.highlight, .cov-test-source) .support.function { color: var(--bf-tok-function); }
+:is(pre.highlight, .cov-test-source) .entity.name.type,
+:is(pre.highlight, .cov-test-source) .storage.type,
+:is(pre.highlight, .cov-test-source) .support.type { color: var(--bf-tok-type); }
+:is(pre.highlight, .cov-test-source) .storage.type.function { color: var(--bf-tok-keyword); }
+:is(pre.highlight, .cov-test-source) .entity.name.tag { color: var(--bf-tok-function); }
+:is(pre.highlight, .cov-test-source) .support.macro,
+:is(pre.highlight, .cov-test-source) .entity.name.macro { color: var(--bf-tok-macro); }
+:is(pre.highlight, .cov-test-source) .entity.other.attribute-name,
+:is(pre.highlight, .cov-test-source) .variable.annotation { color: var(--bf-tok-attribute); }
+:is(pre.highlight, .cov-test-source) .markup.inserted { color: var(--bf-tok-string); }
+:is(pre.highlight, .cov-test-source) .markup.deleted { color: var(--bf-tok-deleted); }
 
 .cov-verified { color: #2f9e44; }
 .cov-planned { color: #cd8b12; }
