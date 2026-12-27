@@ -71,6 +71,11 @@ pub struct ComponentDescriptor {
     /// Component-scoped AsciiDoc configuration.
     #[serde(default)]
     pub asciidoc: AsciiDocConfig,
+
+    /// The keys as written, so that merging can tell an absent key from a
+    /// defaulted one.
+    #[serde(skip)]
+    raw: serde_norway::Mapping,
 }
 
 /// The `asciidoc` block of a descriptor or playbook: attributes seeded into
@@ -102,10 +107,33 @@ impl ComponentDescriptor {
             source,
         })?;
 
-        serde_norway::from_str(&text).map_err(|source| DescriptorError::Invalid {
-            path: path.display().to_string(),
-            source,
-        })
+        serde_norway::from_str(&text)
+            .and_then(Self::from_mapping)
+            .map_err(|source| DescriptorError::Invalid {
+                path: path.display().to_string(),
+                source,
+            })
+    }
+
+    fn from_mapping(raw: serde_norway::Mapping) -> Result<Self, serde_norway::Error> {
+        let mut desc: Self = serde_norway::from_value(serde_norway::Value::Mapping(raw.clone()))?;
+        desc.raw = raw;
+        Ok(desc)
+    }
+
+    /// Merges the descriptor of another source of the same component
+    /// version over this one: each top-level key `later` states replaces
+    /// this descriptor's (Antora's rule for distributed component versions).
+    pub(crate) fn overridden_by(&self, later: &Self) -> Result<Self, serde_norway::Error> {
+        let mut raw = self.raw.clone();
+        for (key, value) in &later.raw {
+            raw.insert(key.clone(), value.clone());
+        }
+        let mut desc = Self::from_mapping(raw)?;
+
+        // The version may derive from a git ref rather than from the file.
+        desc.version = later.version.clone();
+        Ok(desc)
     }
 
     /// The display title (explicit `title`, else the component name).
