@@ -16,6 +16,7 @@
 
 mod aliases;
 mod blockmap;
+mod images;
 mod includes;
 mod inline_text;
 mod navbuild;
@@ -33,7 +34,7 @@ pub use blockmap::client_selector as overlay_client_selector;
 use bokfell_coverage::{CoverageDatabase, CoverageScope, MeasuredPage, PageCoverage, SpecBlock};
 use bokfell_diff::{diff_blocks, BlockChange};
 use bokfell_model::{
-    relative_url, Component, ContentCatalog, Coords, Family, NavTree, ResourceRef, VirtualFile,
+    relative_url, Component, ContentCatalog, Coords, Family, NavTree, VirtualFile,
 };
 pub use resolver::{PageInfo, PageResolver, SiteIndex};
 
@@ -213,26 +214,11 @@ pub struct Pipeline {
 struct ParsedPage {
     coords: Coords,
     url: String,
-    /// The parser's `primary_file_name` for this page — the name the
-    /// source map reports for the page's own (top-level) lines. This is
-    /// only the *base name* of the path `Options::input_file` was given,
-    /// so it identifies the page within its own source map but can't
-    /// locate the file; use `src_path` for that.
-    primary_file_name: String,
     /// The page's source file, as an absolute path where possible.
     src_path: PathBuf,
     edit_url: Option<String>,
     document: asciidoc_html5::Document,
     warnings: Vec<String>,
-}
-
-/// The name `Options::input_file` will register as the parser's primary
-/// file name — the path's base name — mirrored here so source-map origins
-/// compare equal.
-fn primary_name_for(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// The path click-to-source reports for a page: canonicalized, falling back
@@ -478,7 +464,6 @@ impl Pipeline {
         Ok(ParsedPage {
             coords: file.coords.clone(),
             url,
-            primary_file_name: primary_name_for(&file.src_path),
             src_path: absolute_source_path(&file.src_path),
             edit_url: file.edit_url.clone(),
             document,
@@ -486,11 +471,7 @@ impl Pipeline {
         })
     }
 
-    /// Warns, once per target, about each image that will not show: one the
-    /// catalog does not hold, or one that can only be reached through the
-    /// catalog (`module:pic.png`, `./pic.png`, `../pic.png`), because
-    /// `asciidoc-html5` joins every target to `imagesdir`
-    /// (<https://github.com/asciidoc-rs/asciidoc-html5/issues/496>).
+    /// Warns, once per target, about each image the catalog does not hold.
     fn check_images(
         &self,
         document: &asciidoc_html5::Document,
@@ -500,21 +481,21 @@ impl Pipeline {
         let mut seen = std::collections::HashSet::new();
         for image in document.catalog().images() {
             let target = image.target.as_str();
-            if target.contains("://") || target.starts_with("data:") || !seen.insert(target) {
+            if images::is_url(target) || !seen.insert(target) {
                 continue;
             }
-            let published = ResourceRef::parse(target)
-                .and_then(|r| self.catalog.resolve(&r, from, Family::Image))
-                .is_some_and(|file| file.url.is_some());
-            if !published {
-                warnings.push(format!("image not found: {target}"));
-            } else if target.contains([':', '@', '$'])
-                || target.starts_with("./")
-                || climbs_above_start(target)
+
+            // The parser escapes the target of an inline image, but not that
+            // of a block image.
+            let plain = target
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&");
+            if [target, &plain]
+                .iter()
+                .all(|t| images::published_image(&self.catalog, t, from).is_none())
             {
-                warnings.push(format!(
-                    "image resource IDs are not supported yet: {target}"
-                ));
+                warnings.push(format!("image not found: {target}"));
             }
         }
     }
@@ -525,9 +506,9 @@ impl Pipeline {
     /// context the raw parser used), embedded output, and
     /// `data-source-line` annotations for exact overlay anchoring.
     ///
-    /// `page_url` supplies the URL context for the `imagesdir` seed; nav
-    /// files pass `None` (their links are resolved through the catalog,
-    /// not attribute-relative paths).
+    /// `page_url` supplies the URL context for images and the `imagesdir`
+    /// seed; nav files pass `None` (their links are resolved through the
+    /// catalog, not attribute-relative paths).
     fn build_options(
         &self,
         file: &VirtualFile,
@@ -609,9 +590,15 @@ impl Pipeline {
 
         // `imagesdir` and `attachmentsdir` point at the module's published
         // `_images/` and `_attachments/` directories, relative to the page,
-        // so `image::name.png[]` and `link:{attachmentsdir}/name.zip[]`
-        // resolve in place.
+        // so `link:{attachmentsdir}/name.zip[]` resolves in place. Images
+        // themselves resolve through the catalog.
         if let Some(url) = page_url {
+            options = options.image_target_resolver(images::CatalogImageResolver {
+                catalog: self.catalog.clone(),
+                from: file.coords.clone(),
+                page_url: url.to_string(),
+                link_root: self.link_root(url).map(str::to_string),
+            });
             options = options.attribute("page-relative-src-path", &file.coords.path);
             for (name, segment) in [("imagesdir", "_images"), ("attachmentsdir", "_attachments")] {
                 if let Some(dir) = resource_dir_for(url, &file.coords, segment) {
@@ -694,15 +681,11 @@ impl Pipeline {
             .map(|block| {
                 let page_lines = match source_map.original_file_and_line(block.start_line as usize)
                 {
-                    // Top-level content — the map reports the page's own
-                    // file (its `primary_file_name`, or `None` when no
-                    // name was set): use the translated line.
-                    Some(origin)
-                        if origin.file.is_none()
-                            || origin.file.as_deref() == Some(&page.primary_file_name) =>
-                    {
+                    // Top-level content: use the translated line.
+                    Some(origin) if !origin.included => {
                         Some((origin.line as u32, block.line_count))
                     }
+
                     // Include-origin content (or unmapped): none of this
                     // page's lines apply.
                     _ => None,
@@ -855,11 +838,8 @@ impl Pipeline {
             .iter()
             .map(|block| {
                 let origin = source_map.original_file_and_line(block.start_line as usize)?;
-                match origin.file.as_deref() {
+                match origin.file.as_deref().filter(|_| origin.included) {
                     None => Some((page.src_path.clone(), origin.line)),
-                    Some(name) if name == page.primary_file_name => {
-                        Some((page.src_path.clone(), origin.line))
-                    }
                     Some(target) => includes::resolve_include_source(
                         &self.catalog,
                         &page.coords,
@@ -895,20 +875,6 @@ fn toc_html(document: &asciidoc_html5::Document) -> Option<String> {
     Some(asciidoc_html5::convert_outline_with(document, &options)).filter(|html| !html.is_empty())
 }
 
-/// Whether a relative path's `..` segments lead out of the directory it
-/// starts in.
-fn climbs_above_start(path: &str) -> bool {
-    let mut depth = 0i32;
-    path.split('/').any(|segment| {
-        match segment {
-            ".." => depth -= 1,
-            "" | "." => {}
-            _ => depth += 1,
-        }
-        depth < 0
-    })
-}
-
 /// The `imagesdir` or `attachmentsdir` seed for a page: the relative path
 /// from the page's URL to its module's published `segment` directory.
 fn resource_dir_for(page_url: &str, coords: &Coords, segment: &str) -> Option<String> {
@@ -935,16 +901,6 @@ mod tests {
             module: module.to_string(),
             family: Family::Page,
             path: path.to_string(),
-        }
-    }
-
-    #[test]
-    fn paths_climbing_above_their_start() {
-        for path in ["../a.png", "a/../../b.png", "./../a.png"] {
-            assert!(climbs_above_start(path), "{path}");
-        }
-        for path in ["a.png", "a/../b.png", "a/b/../../c.png", "./a.png"] {
-            assert!(!climbs_above_start(path), "{path}");
         }
     }
 

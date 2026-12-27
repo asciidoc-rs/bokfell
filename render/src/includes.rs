@@ -107,7 +107,10 @@ pub fn resolve_include_source(
 
 impl IncludeFileHandler for CatalogIncludeHandler {
     fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
-        let (source, target) = (context.source(), context.target());
+        let target = context.target();
+
+        // A partial can have the same file name as the page that includes it.
+        let source = context.source().filter(|_| context.source_is_included());
         let from = self.coords_for(source);
 
         // Resource-ID resolution first. Includes default to the partial

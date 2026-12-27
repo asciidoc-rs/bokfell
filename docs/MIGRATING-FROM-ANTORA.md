@@ -22,8 +22,8 @@ at all.
   segment starting with `_` can be included but is not published. Only
   `.adoc` files under `pages/` become pages.
 - **Resource IDs**: `version@component:module:family$path` references in
-  xrefs and includes (`partial$note.adoc`, `example$config.yml`,
-  `image::name.png[]` through the module's images family).
+  xrefs, includes and image targets (`partial$note.adoc`,
+  `example$config.yml`, `image::name.png[]`, `image::module:name.png[]`).
 - **Page attributes**: `page-version`, `page-component-version`,
   `page-component-title`, `page-component-latest-version`, and the rest
   of Antora's `page-component-*` attributes, plus `page-module`,
@@ -137,9 +137,6 @@ it exits non-zero. Two things differ:
 - `urls.redirect_facility`: redirects are always HTML pages, Antora's
   default (`static`).
 - `site.robots`: add a `robots.txt` to the published site yourself.
-- Resource IDs in **image targets** (`image::module:name.png[]`): only
-  paths within the page's own module resolve. The build warns about
-  the others, and about images it cannot find.
 - AsciiDoc constructs the `asciidoc-html5` renderer does not cover yet
   render as visible `<!-- unsupported -->` comments rather than silently
   disappearing.

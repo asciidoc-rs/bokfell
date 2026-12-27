@@ -112,18 +112,18 @@ dependencies = [
 
 [[package]]
 name = "asciidoc-html5"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8028d6d4e17de06ffe4c0ea97324e089aad2d8c7de993a6044643ed4d91a3ec1"
+checksum = "6c2f52e093a3d8c6e4633eadfbfaaa36ce418f891d1fff677c054cfef06f82dc"
 dependencies = [
  "asciidoc-parser",
 ]
 
 [[package]]
 name = "asciidoc-parser"
-version = "0.37.0"
+version = "0.37.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa0b032e82820a6b214d0529cf5ffedaefd944025f264465293d661cdc75d65b"
+checksum = "be52a35e258bca9bd1f2aa8f613ed21767220777b27b4a310e27af1a0c4150fd"
 dependencies = [
  "ahash",
  "bytecount",
