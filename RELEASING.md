@@ -45,25 +45,10 @@ tag by hand: `git tag v<version>`, then `git push origin v<version>`.
   | Workflow filename | `release-plz.yml` |
   | Environment | (leave empty) |
 
-## The first release
-
-Trusted publishing can't create a crate, so the first version is published with
-the organization's crates.io token, `CRATES_IO_SECRET`, by a temporary workflow.
-The token needs the `publish-new` scope.
-
-1. Run the [First publish workflow](https://github.com/asciidoc-rs/bokfell/actions/workflows/first-publish.yml)
-   on `main`. It publishes all nine crates and pushes the version tag, which
-   builds the binaries and creates the GitHub release. crates.io accepts five
-   new crates at once and then one more every ten minutes, so it takes about 40
-   minutes. If it fails partway, re-run it: it skips crates that are already
-   published.
-2. Add the trusted publisher to all nine crates, as described under
-   [Setup](#setup).
-3. Delete `.github/workflows/first-publish.yml` and this section.
-
 ## Adding a crate
 
 Add the new crate to `release-plz.toml`, both as a `[[package]]` and in
 `changelog_include`. The first release that includes it stops when it reaches
-the new crate. Publish that crate by hand from `main`, add its trusted
-publisher, and re-run the failed job to publish the rest.
+the new crate, because trusted publishing can't create one. Publish that crate
+by hand from `main`, with a crates.io token that has the `publish-new` scope.
+Then add its trusted publisher, and re-run the failed job to publish the rest.
