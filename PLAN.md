@@ -601,9 +601,8 @@ Ordered to dogfood early and keep every milestone shippable:
   next links (`page-pagination`), and on-page contents in the default theme.
   Release automation done (2026-12-27): release-plz
   keeps a release PR with the changelog, and merging it publishes through
-  crates.io trusted publishing (`RELEASING.md`). Still inside M7's umbrella:
-  the first `cargo publish` of each crate, which trusted publishing can't do
-  (a maintainer act needing a crates.io token).*
+  crates.io trusted publishing (`RELEASING.md`). 0.1.0 released (2026-12-28): all nine
+  crates are on crates.io, with binaries on the GitHub release.*
 
 Coverage (M4) deliberately precedes diff (M5): its data pipeline is simpler,
 the `sdd` seed exists, and it exercises the source-map plumbing diff also
