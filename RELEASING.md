@@ -25,7 +25,7 @@ with the matching `version` requirements between the crates and
 
 If publishing stops partway, re-run the failed job. It skips crates that are
 already published. If the CLI was published but its tag is missing, push the
-tag by hand, as in the first release below.
+tag by hand: `git tag v<version>`, then `git push origin v<version>`.
 
 ## Setup
 
@@ -47,38 +47,19 @@ tag by hand, as in the first release below.
 
 ## The first release
 
-Trusted publishing can't create a crate, so the first version of each crate is
-published by hand.
+Trusted publishing can't create a crate, so the first version is published with
+the organization's crates.io token, `CRATES_IO_SECRET`, by a temporary workflow.
+The token needs the `publish-new` scope.
 
-1. Merge the `chore: release v0.1.0` pull request. The "Publish crates" job
-   fails after this merge, because no crate has a trusted publisher yet. It
-   publishes nothing and pushes no tag.
-2. Create a [crates.io token](https://crates.io/settings/tokens) with only the
-   `publish-new` scope, and run `cargo login`.
-3. Publish from an up-to-date, clean checkout of `main`. crates.io accepts five
-   new crates at once and then one more every ten minutes, so this takes about
-   40 minutes:
-
-   ```sh
-   cargo publish -p bokfell-model -p bokfell-diff -p bokfell-serve \
-     -p bokfell-search -p bokfell-aggregate
-
-   for crate in bokfell-coverage bokfell-theme bokfell-render bokfell; do
-     sleep 610
-     cargo publish -p "$crate" || break
-   done
-   ```
-
-4. Tag the commit you published, which builds the binaries and creates the
-   GitHub release:
-
-   ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
-   ```
-
-5. Add the trusted publisher to all nine crates, as described under
-   [Setup](#setup), and revoke the token.
+1. Run the [First publish workflow](https://github.com/asciidoc-rs/bokfell/actions/workflows/first-publish.yml)
+   on `main`. It publishes all nine crates and pushes the version tag, which
+   builds the binaries and creates the GitHub release. crates.io accepts five
+   new crates at once and then one more every ten minutes, so it takes about 40
+   minutes. If it fails partway, re-run it: it skips crates that are already
+   published.
+2. Add the trusted publisher to all nine crates, as described under
+   [Setup](#setup).
+3. Delete `.github/workflows/first-publish.yml` and this section.
 
 ## Adding a crate
 
